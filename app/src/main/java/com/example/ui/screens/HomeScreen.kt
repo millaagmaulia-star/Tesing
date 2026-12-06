@@ -22,12 +22,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Equalizer
@@ -45,8 +42,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,10 +54,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.MediaCatalog
@@ -84,22 +77,14 @@ fun HomeScreen(
     tracks: List<MediaTrack>,
     recommendations: List<RecommendedTrack>,
     youtubeTrendingTracks: List<MediaTrack>,
-    youtubeSearchResults: List<MediaTrack>,
-    searchQuery: String,
-    searchSuggestions: List<String>,
-    isSearchingYouTube: Boolean,
     isLoadingTrending: Boolean,
-    hasActiveSearch: Boolean,
-    youtubeError: String?,
     currentTrackId: String?,
     favoriteIds: Set<String>,
     offlineMap: Map<String, OfflineTrackEntity>,
     downloadProgress: Map<String, Float>,
     offlineModeEnabled: Boolean,
     accentColor: Color,
-    onSearchQueryChanged: (String) -> Unit,
-    onSubmitYouTubeSearch: (String) -> Unit,
-    onClearYouTubeSearch: () -> Unit,
+    onOpenSearchTab: () -> Unit,
     onRefreshTrending: () -> Unit,
     onPlayTrack: (MediaTrack, List<MediaTrack>, Boolean) -> Unit,
     onToggleFavorite: (MediaTrack) -> Unit,
@@ -111,7 +96,6 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val focusManager = LocalFocusManager.current
     var selectedGenre by remember { mutableStateOf("All") }
     val genres = remember { listOf("All") + MediaCatalog.availableGenres }
 
@@ -124,7 +108,7 @@ fun HomeScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 148.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 152.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item {
@@ -141,7 +125,7 @@ fun HomeScreen(
                         modifier = Modifier.testTag("home_brand_title")
                     )
                     Text(
-                        text = if (offlineModeEnabled) "Offline Library Active" else "rspSTREAM • Hi-Res Audio & Video",
+                        text = if (offlineModeEnabled) "Mode Offline Aktif" else "rspSTREAM • Audio & Video",
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (offlineModeEnabled) EmeraldOffline else PureWhite.copy(alpha = 0.72f)
                     )
@@ -156,7 +140,7 @@ fun HomeScreen(
                     )
                     GlassIconButton(
                         icon = Icons.Rounded.Equalizer,
-                        contentDescription = "Audio Equalizer",
+                        contentDescription = "10-Band Equalizer",
                         onClick = onOpenAudioEffects,
                         modifier = Modifier.testTag("open_equalizer_button")
                     )
@@ -170,205 +154,40 @@ fun HomeScreen(
             }
         }
 
-        // YouTube Search Bar & Instant Suggestions
+        // Glass Search Shortcut Pill -> opens dedicated Search tab
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChanged,
-                    placeholder = {
-                        Text(
-                            text = "Search YouTube music & videos...",
-                            color = PureWhite.copy(alpha = 0.55f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Search YouTube",
-                            tint = accentColor
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        onSubmitYouTubeSearch(searchQuery)
-                                    },
-                                    modifier = Modifier.testTag("youtube_search_submit")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = "Submit Search",
-                                        tint = accentColor
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        onClearYouTubeSearch()
-                                    },
-                                    modifier = Modifier.testTag("youtube_search_clear")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Clear Search",
-                                        tint = PureWhite.copy(alpha = 0.72f)
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(22.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = {
-                            focusManager.clearFocus()
-                            onSubmitYouTubeSearch(searchQuery)
-                        }
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = PureWhite,
-                        unfocusedTextColor = PureWhite,
-                        focusedContainerColor = Color.White.copy(alpha = 0.08f),
-                        unfocusedContainerColor = Color.White.copy(alpha = 0.06f),
-                        focusedBorderColor = accentColor.copy(alpha = 0.8f),
-                        unfocusedBorderColor = SubtleGlassBorder,
-                        cursorColor = accentColor
-                    ),
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_search_shortcut"),
+                cornerRadius = 22.dp,
+                tintColor = Color.White.copy(alpha = 0.08f),
+                onClick = onOpenSearchTab
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("youtube_search_input")
-                )
-
-                if (searchSuggestions.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        searchSuggestions.forEach { suggestion ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.1f))
-                                    .border(1.dp, accentColor.copy(alpha = 0.45f), CircleShape)
-                                    .clickable {
-                                        focusManager.clearFocus()
-                                        onSubmitYouTubeSearch(suggestion)
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = suggestion,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = PureWhite,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // YouTube Search Results Section
-        if (hasActiveSearch) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "YouTube Results",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = PureWhite
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Cari YouTube",
+                        tint = accentColor
                     )
                     Text(
-                        text = "Clear",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = accentColor,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(onClick = onClearYouTubeSearch)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            if (isSearchingYouTube) {
-                item {
-                    GlassCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(
-                                color = accentColor,
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.5.dp
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = "Searching YouTube streams...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = PureWhite.copy(alpha = 0.8f)
-                            )
-                        }
-                    }
-                }
-            } else if (youtubeError != null && youtubeSearchResults.isEmpty()) {
-                item {
-                    GlassCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = youtubeError,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = PureWhite.copy(alpha = 0.78f)
-                            )
-                            Text(
-                                text = "Tap to retry",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = accentColor,
-                                modifier = Modifier.clickable { onSubmitYouTubeSearch(searchQuery) }
-                            )
-                        }
-                    }
-                }
-            } else {
-                items(youtubeSearchResults, key = { "yt_res_${it.id}" }) { track ->
-                    TrackRowCard(
-                        track = track,
-                        isActive = track.id == currentTrackId,
-                        isFavorite = track.id in favoriteIds,
-                        isOfflineReady = track.id in offlineMap,
-                        downloadFraction = downloadProgress[track.id],
-                        accentColor = accentColor,
-                        onPlay = { onPlayTrack(track, youtubeSearchResults, false) },
-                        onPlayVideo = { onPlayTrack(track, youtubeSearchResults, true) },
-                        onToggleFavorite = { onToggleFavorite(track) },
-                        onToggleDownload = { onToggleDownload(track) },
-                        onAddToPlaylist = { onAddToPlaylist(track) },
-                        onShare = { shareTrackToSocial(context, track) }
+                        text = "Cari lagu, video YouTube, artis, atau album...",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = PureWhite.copy(alpha = 0.65f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
-        if (featuredTrack != null && !hasActiveSearch) {
+        if (featuredTrack != null) {
             item {
                 FeaturedHeroCard(
                     track = featuredTrack,
@@ -386,8 +205,7 @@ fun HomeScreen(
             }
         }
 
-        // Trending on YouTube Section
-        if (!offlineModeEnabled && !hasActiveSearch) {
+        if (!offlineModeEnabled) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -406,7 +224,7 @@ fun HomeScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Trending on YouTube",
+                                text = "Trending YouTube",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = PureWhite
                             )
@@ -441,11 +259,14 @@ fun HomeScreen(
                             }
                         }
                     } else if (!isLoadingTrending) {
-                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = onOpenSearchTab
+                        ) {
                             Text(
-                                text = "Use the search bar above to discover & stream YouTube songs or music videos.",
+                                text = "Ketuk kolom pencarian untuk menemukan & memutar lagu maupun video YouTube asli.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = PureWhite.copy(alpha = 0.72f),
+                                color = PureWhite.copy(alpha = 0.75f),
                                 modifier = Modifier.padding(16.dp)
                             )
                         }
@@ -473,13 +294,13 @@ fun HomeScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Recommended For You",
+                                text = "Rekomendasi Untuk Anda",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = PureWhite
                             )
                         }
                         Text(
-                            text = "Tune",
+                            text = "Atur",
                             style = MaterialTheme.typography.labelLarge,
                             color = accentColor,
                             modifier = Modifier
@@ -494,7 +315,9 @@ fun HomeScreen(
                             RecommendationCard(
                                 rec = rec,
                                 accentColor = accentColor,
-                                onClick = { onPlayTrack(rec.track, recommendations.map { it.track }, false) }
+                                onClick = {
+                                    onPlayTrack(rec.track, recommendations.map { it.track }, rec.track.isYouTube && rec.track.hasVideo)
+                                }
                             )
                         }
                     }
@@ -538,7 +361,7 @@ fun HomeScreen(
 
         item {
             Text(
-                text = "Listen & Watch",
+                text = "Dengarkan & Tonton",
                 style = MaterialTheme.typography.titleLarge,
                 color = PureWhite
             )
@@ -552,12 +375,12 @@ fun HomeScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("No tracks in this view", style = MaterialTheme.typography.titleMedium)
+                        Text("Belum ada lagu pada filter ini", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = if (offlineModeEnabled) {
-                                "Download tracks or disable Offline Mode to stream the full catalog."
+                                "Unduh lagu atau nonaktifkan Mode Offline untuk streaming."
                             } else {
-                                "Try selecting a different genre filter."
+                                "Pilih filter genre lainnya."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = PureWhite.copy(alpha = 0.7f)
@@ -574,7 +397,7 @@ fun HomeScreen(
                     isOfflineReady = track.isBundledOffline || track.isLocalDeviceFile || track.id in offlineMap,
                     downloadFraction = downloadProgress[track.id],
                     accentColor = accentColor,
-                    onPlay = { onPlayTrack(track, filteredTracks, false) },
+                    onPlay = { onPlayTrack(track, filteredTracks, track.isYouTube && track.hasVideo) },
                     onPlayVideo = { onPlayTrack(track, filteredTracks, true) },
                     onToggleFavorite = { onToggleFavorite(track) },
                     onToggleDownload = { onToggleDownload(track) },
@@ -595,19 +418,19 @@ private fun YouTubeTrendingCard(
 ) {
     GlassCard(
         modifier = Modifier
-            .width(196.dp)
+            .width(204.dp)
             .testTag("yt_trending_card_${track.id}"),
         cornerRadius = 22.dp,
-        onClick = onPlayAudio
+        onClick = onPlayVideo
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Box {
                 TrackArtwork(
                     track = track,
-                    cornerRadius = 16.dp,
+                    cornerRadius = 14.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(114.dp)
+                        .height(116.dp)
                 )
                 Box(
                     modifier = Modifier
@@ -616,7 +439,7 @@ private fun YouTubeTrendingCard(
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.72f))
                         .border(1.dp, accentColor.copy(alpha = 0.7f), CircleShape)
-                        .clickable(onClick = onPlayVideo)
+                        .clickable(onClick = onPlayAudio)
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Row(
@@ -625,12 +448,12 @@ private fun YouTubeTrendingCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Videocam,
-                            contentDescription = "Watch Video",
+                            contentDescription = "Putar Video",
                             tint = accentColor,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = if (track.durationMs > 0L) formatDuration(track.durationMs) else "LIVE",
+                            text = if (track.durationMs > 0L) formatDuration(track.durationMs) else "STREAM",
                             style = MaterialTheme.typography.labelSmall,
                             color = PureWhite,
                             fontWeight = FontWeight.Bold
@@ -710,47 +533,47 @@ private fun FeaturedHeroCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Brush.horizontalGradient(listOf(accentColor, accentColor.copy(alpha = 0.75f))))
-                            .clickable(onClick = onPlayAudio)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Play Featured",
-                            tint = Color.Black,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Play",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.Black,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                     if (track.hasVideo) {
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .border(1.dp, SubtleGlassBorder, CircleShape)
+                                .background(Brush.horizontalGradient(listOf(accentColor, accentColor.copy(alpha = 0.75f))))
                                 .clickable(onClick = onPlayVideo)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Videocam,
                                 contentDescription = "Watch Video",
-                                tint = PureWhite,
+                                tint = Color.Black,
                                 modifier = Modifier.size(16.dp)
                             )
-                            Text("Video", style = MaterialTheme.typography.labelLarge, color = PureWhite)
+                            Text(
+                                text = "Video",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.Black,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .border(1.dp, SubtleGlassBorder, CircleShape)
+                            .clickable(onClick = onPlayAudio)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Play Audio",
+                            tint = PureWhite,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("Audio", style = MaterialTheme.typography.labelLarge, color = PureWhite)
                     }
                     IconButton(onClick = onShare, modifier = Modifier.size(36.dp)) {
                         Icon(

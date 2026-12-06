@@ -3,12 +3,15 @@ package com.example.media
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.local.OfflineTrackEntity
@@ -126,20 +129,36 @@ class PlaybackController(private val context: Context) {
                         )
                     )
                 }
+                if (playbackState == Player.STATE_ENDED) {
+                    advanceOnTrackEnded(controller)
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val matched = mediaItem?.mediaId?.let { trackCatalogMap[it] }
+                val mediaId = mediaItem?.mediaId
+                val matched = mediaId?.let { id ->
+                    trackCatalogMap[id] ?: _state.value.queue.firstOrNull { it.id == id }
+                }
+                val activeMode = if (matched?.isYouTube == true && matched.hasVideo &&
+                    reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                ) {
+                    _state.value.playbackMode
+                } else {
+                    _state.value.playbackMode
+                }
                 _state.update {
                     it.copy(
                         currentTrack = matched ?: it.currentTrack,
                         positionMs = controller.currentPosition.coerceAtLeast(0L),
                         durationMs = controller.duration.coerceAtLeast(matched?.durationMs ?: 0L),
+                        playbackMode = activeMode,
                         playbackError = null
                     )
                 }
                 if (matched != null && matched.isYouTube && matched.audioStreamUrl.isBlank()) {
                     resolveTrackInQueue(matched)
+                } else {
+                    preResolveNextInQueue(controller)
                 }
             }
 
@@ -152,6 +171,11 @@ class PlaybackController(private val context: Context) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val active = _state.value.currentTrack
+                if (active != null && active.isYouTube && active.audioStreamUrl.isBlank()) {
+                    resolveTrackInQueue(active)
+                    return
+                }
                 _state.update {
                     it.copy(
                         isPlaying = false,
@@ -161,6 +185,48 @@ class PlaybackController(private val context: Context) {
                 }
             }
         })
+    }
+
+    private fun advanceOnTrackEnded(controller: MediaController) {
+        if (controller.repeatMode == Player.REPEAT_MODE_ONE) {
+            controller.seekTo(0L)
+            controller.play()
+            return
+        }
+        val nextIndex = controller.nextMediaItemIndex
+        if (nextIndex != androidx.media3.common.C.INDEX_UNSET) {
+            controller.seekTo(nextIndex, 0L)
+            controller.play()
+        }
+    }
+
+    private fun preResolveNextInQueue(controller: MediaController) {
+        val resolver = trackResolver ?: return
+        val nextIdx = controller.nextMediaItemIndex
+        if (nextIdx == androidx.media3.common.C.INDEX_UNSET) return
+        val nextId = controller.getMediaItemAt(nextIdx).mediaId
+        val nextTrack = _state.value.queue.firstOrNull { it.id == nextId } ?: trackCatalogMap[nextId]
+        if (nextTrack != null && nextTrack.isYouTube && nextTrack.audioStreamUrl.isBlank()) {
+            scope.launch {
+                val resolved = runCatching { resolver(nextTrack) }.getOrNull() ?: return@launch
+                if (resolved.audioStreamUrl.isNotBlank()) {
+                    trackCatalogMap = trackCatalogMap + (resolved.id to resolved)
+                    _state.update { st ->
+                        st.copy(queue = st.queue.map { if (it.id == resolved.id) resolved else it })
+                    }
+                    if (nextIdx < controller.mediaItemCount &&
+                        controller.getMediaItemAt(nextIdx).mediaId == resolved.id
+                    ) {
+                        runCatching {
+                            controller.replaceMediaItem(
+                                nextIdx,
+                                toMediaItem(resolved, _state.value.playbackMode)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun syncStateFromPlayer(controller: MediaController) {
@@ -204,6 +270,7 @@ class PlaybackController(private val context: Context) {
                         durationMs = resolved.durationMs.takeIf { d -> d > 0L } ?: it.durationMs
                     )
                 }
+                preResolveNextInQueue(controller)
             } else {
                 _state.update {
                     it.copy(
@@ -234,11 +301,16 @@ class PlaybackController(private val context: Context) {
 
     fun setPreparingTrack(track: MediaTrack, queue: List<MediaTrack>, startInVideo: Boolean = false) {
         val orderedQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
+        val initialMode = if ((startInVideo || track.isYouTube) && track.hasVideo) {
+            PlaybackMode.VIDEO
+        } else {
+            PlaybackMode.AUDIO
+        }
         _state.update {
             it.copy(
                 currentTrack = track,
                 queue = orderedQueue,
-                playbackMode = if (startInVideo && track.hasVideo) PlaybackMode.VIDEO else PlaybackMode.AUDIO,
+                playbackMode = initialMode,
                 isBuffering = true,
                 isPlaying = false,
                 positionMs = 0L,
@@ -250,14 +322,18 @@ class PlaybackController(private val context: Context) {
 
     fun playTrack(track: MediaTrack, queue: List<MediaTrack>, startInVideo: Boolean = false) {
         val controller = mediaController
+        val initialMode = when {
+            startInVideo && track.hasVideo -> PlaybackMode.VIDEO
+            track.isYouTube && track.hasVideo -> PlaybackMode.VIDEO
+            else -> _state.value.playbackMode
+        }
         if (controller == null) {
-            // Lazy connect only when user initiates playback (avoids premature service launch in onCreate).
-            pendingPlayRequest = Triple(track, queue, startInVideo)
+            pendingPlayRequest = Triple(track, queue, initialMode == PlaybackMode.VIDEO)
             _state.update {
                 it.copy(
                     currentTrack = track,
                     queue = if (queue.any { q -> q.id == track.id }) queue else listOf(track) + queue,
-                    playbackMode = if (startInVideo && track.hasVideo) PlaybackMode.VIDEO else it.playbackMode,
+                    playbackMode = initialMode,
                     isBuffering = true,
                     playbackError = null
                 )
@@ -265,7 +341,7 @@ class PlaybackController(private val context: Context) {
             connectIfNeeded()
             return
         }
-        playTrackInternal(controller, track, queue, startInVideo)
+        playTrackInternal(controller, track, queue, initialMode == PlaybackMode.VIDEO)
     }
 
     private fun playTrackInternal(
@@ -276,10 +352,19 @@ class PlaybackController(private val context: Context) {
     ) {
         try {
             val orderedQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
+            orderedQueue.forEach { t ->
+                trackCatalogMap = trackCatalogMap + (t.id to t)
+            }
             val startIndex = orderedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-            val targetMode = if (startInVideo && track.hasVideo) PlaybackMode.VIDEO else _state.value.playbackMode
+            val targetMode = when {
+                startInVideo && track.hasVideo -> PlaybackMode.VIDEO
+                track.isYouTube && track.hasVideo -> PlaybackMode.VIDEO
+                else -> _state.value.playbackMode
+            }
             val mediaItems = orderedQueue.map { itemTrack ->
-                val itemMode = if (itemTrack.id == track.id) targetMode else PlaybackMode.AUDIO
+                val itemMode = if (itemTrack.id == track.id) targetMode else {
+                    if (itemTrack.isYouTube && itemTrack.hasVideo) PlaybackMode.VIDEO else PlaybackMode.AUDIO
+                }
                 toMediaItem(itemTrack, itemMode)
             }
 
@@ -295,6 +380,7 @@ class PlaybackController(private val context: Context) {
             controller.setMediaItems(mediaItems, startIndex, 0L)
             controller.prepare()
             controller.play()
+            preResolveNextInQueue(controller)
         } catch (t: Throwable) {
             Log.e("PlaybackController", "Error starting playback", t)
             _state.update {
@@ -366,7 +452,10 @@ class PlaybackController(private val context: Context) {
 
     fun skipNext() {
         val controller = mediaController ?: return
-        if (controller.hasNextMediaItem()) {
+        val nextIndex = controller.nextMediaItemIndex
+        if (nextIndex != androidx.media3.common.C.INDEX_UNSET) {
+            controller.seekTo(nextIndex, 0L)
+        } else if (controller.hasNextMediaItem()) {
             controller.seekToNextMediaItem()
         } else if (controller.mediaItemCount > 0) {
             controller.seekTo(0, 0L)
@@ -378,10 +467,15 @@ class PlaybackController(private val context: Context) {
         val controller = mediaController ?: return
         if (controller.currentPosition > 3000L) {
             controller.seekTo(0L)
-        } else if (controller.hasPreviousMediaItem()) {
-            controller.seekToPreviousMediaItem()
         } else {
-            controller.seekTo(0L)
+            val prevIndex = controller.previousMediaItemIndex
+            if (prevIndex != androidx.media3.common.C.INDEX_UNSET) {
+                controller.seekTo(prevIndex, 0L)
+            } else if (controller.hasPreviousMediaItem()) {
+                controller.seekToPreviousMediaItem()
+            } else {
+                controller.seekTo(0L)
+            }
         }
     }
 
@@ -421,6 +515,7 @@ class PlaybackController(private val context: Context) {
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun toMediaItem(track: MediaTrack, mode: PlaybackMode = PlaybackMode.AUDIO): MediaItem {
         val resolvedUri = resolveUriForTrack(track, mode)
 
@@ -430,12 +525,19 @@ class PlaybackController(private val context: Context) {
             else -> null
         }
 
+        val extrasBundle = Bundle().apply {
+            if (mode == PlaybackMode.VIDEO && track.isVideoOnlyMerged && track.audioStreamUrl.isNotBlank()) {
+                putString(MergingMediaSourceFactory.EXTRA_MERGED_AUDIO_URI, track.audioStreamUrl)
+            }
+        }
+
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
             .setAlbumTitle(track.album)
             .setGenre(track.genre)
             .setArtworkUri(artworkUri)
+            .setExtras(extrasBundle)
             .build()
 
         return MediaItem.Builder()

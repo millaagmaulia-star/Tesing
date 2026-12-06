@@ -7,6 +7,15 @@ enum class PlaybackMode {
     VIDEO
 }
 
+enum class SearchFilterType(val label: String, val ytFilter: String?) {
+    ALL("Semua", null),
+    SONGS("Lagu", "music_songs"),
+    VIDEOS("Video", "videos"),
+    ALBUMS("Album", "music_albums"),
+    ARTISTS("Artis", "music_artists"),
+    PLAYLISTS("Playlist", "playlists")
+}
+
 data class MediaTrack(
     val id: String,
     val title: String,
@@ -18,12 +27,14 @@ data class MediaTrack(
     val artworkUri: String? = null,
     val audioStreamUrl: String,
     val videoStreamUrl: String? = null,
+    val isVideoOnlyMerged: Boolean = false,
     val isLocalDeviceFile: Boolean = false,
     val isBundledOffline: Boolean = false,
     val isYouTube: Boolean = false,
     val sourceUrl: String? = null,
     val hasVideo: Boolean = videoStreamUrl != null,
-    val shareUrl: String = sourceUrl ?: audioStreamUrl
+    val shareUrl: String = sourceUrl ?: audioStreamUrl,
+    val itemCategory: String = if (hasVideo) "video" else "song"
 )
 
 data class RecommendedTrack(

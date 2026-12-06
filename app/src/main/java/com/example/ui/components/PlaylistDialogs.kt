@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -26,8 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.MediaCatalog
-import com.example.media.AudioEffectsUiState
 import com.example.model.MediaTrack
 import com.example.model.SyncedPlaylist
 import com.example.ui.theme.DeepSlateGlass
@@ -268,82 +264,3 @@ fun GenrePreferencesSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun AudioEffectsSheet(
-    effectsState: AudioEffectsUiState,
-    onDismiss: () -> Unit,
-    onToggleEnabled: (Boolean) -> Unit,
-    onSelectPreset: (Int) -> Unit,
-    onBassBoostChanged: (Int) -> Unit
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = DeepSlateGlass,
-        contentColor = PureWhite
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Rounded.Equalizer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column {
-                        Text("Audio Equalizer & Bass", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            effectsState.statusNote,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = PureWhite.copy(alpha = 0.68f)
-                        )
-                    }
-                }
-                Switch(
-                    checked = effectsState.isEnabled,
-                    onCheckedChange = onToggleEnabled,
-                    enabled = effectsState.isSupported
-                )
-            }
-
-            if (effectsState.presets.isNotEmpty()) {
-                Text("EQ Presets", style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    effectsState.presets.forEachIndexed { idx, presetName ->
-                        FilterChip(
-                            selected = idx == effectsState.selectedPresetIndex,
-                            onClick = { onSelectPreset(idx) },
-                            label = { Text(presetName) },
-                            enabled = effectsState.isEnabled && effectsState.isSupported
-                        )
-                    }
-                }
-            }
-
-            Column {
-                Text(
-                    "Bass Boost: ${(effectsState.bassBoostStrength / 10)}%",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Slider(
-                    value = effectsState.bassBoostStrength.toFloat(),
-                    onValueChange = { onBassBoostChanged(it.toInt()) },
-                    valueRange = 0f..1000f,
-                    enabled = effectsState.isEnabled && effectsState.isSupported
-                )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}

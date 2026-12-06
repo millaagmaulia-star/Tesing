@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -136,7 +137,8 @@ fun NowPlayingScreen(
     onCycleRepeat: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleDownload: () -> Unit,
-    onAddToPlaylist: () -> Unit
+    onAddToPlaylist: () -> Unit,
+    onOpenEqualizer: () -> Unit
 ) {
     val track = playerState.currentTrack ?: return
     val context = LocalContext.current
@@ -245,14 +247,16 @@ fun NowPlayingScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp)
-                .widthIn(max = 560.dp)
+                .padding(vertical = 10.dp)
+                .widthIn(max = 720.dp)
                 .align(Alignment.Center),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Bar: Collapse + Segmented Toggle (Audio | Video) + Share
+            // Top Bar: Collapse + Segmented Toggle (Video | Audio) + Share
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -279,12 +283,12 @@ fun NowPlayingScreen(
                 )
             }
 
-            // Center Stage: Album Art (Audio Mode) <-> 16:9 Media3 PlayerView (Video Mode)
+            // Center Stage: Full-width 16:9 Video Player <-> Album Art (Audio Mode)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 12.dp),
+                    .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 AnimatedContent(
@@ -293,16 +297,24 @@ fun NowPlayingScreen(
                     label = "audio_video_stage"
                 ) { mode ->
                     if (mode == PlaybackMode.AUDIO) {
-                        AudioArtworkStage(
-                            track = track,
-                            isPlaying = playerState.isPlaying,
-                            vibrantColor = animatedVibrant
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AudioArtworkStage(
+                                track = track,
+                                isPlaying = playerState.isPlaying,
+                                vibrantColor = animatedVibrant
+                            )
+                        }
                     } else {
                         VideoPlayerStage(
                             track = track,
                             player = player,
                             isPlaying = playerState.isPlaying,
+                            isBuffering = playerState.isBuffering,
                             accentColor = animatedVibrant,
                             gestureHudLabel = gestureHudLabel,
                             gestureHudKind = gestureHudKind,
@@ -321,6 +333,7 @@ fun NowPlayingScreen(
                                 gestureHudKind = "volume"
                                 gestureHudLabel = "$pct%"
                             },
+                            onTogglePlayPause = onTogglePlayPause,
                             onDoubleTapSeek = { deltaMs ->
                                 onSeekBy(deltaMs)
                                 gestureHudKind = "seek"
@@ -334,7 +347,9 @@ fun NowPlayingScreen(
 
             // Metadata + Actions + Seekbar + Transport
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -376,6 +391,13 @@ fun NowPlayingScreen(
                                     tint = if (isOfflineReady) EmeraldOffline else PureWhite.copy(alpha = 0.85f)
                                 )
                             }
+                        }
+                        IconButton(onClick = onOpenEqualizer) {
+                            Icon(
+                                imageVector = Icons.Rounded.Equalizer,
+                                contentDescription = "Open Equalizer",
+                                tint = animatedVibrant
+                            )
                         }
                         IconButton(onClick = onAddToPlaylist) {
                             Icon(
@@ -569,108 +591,145 @@ private fun VideoPlayerStage(
     track: MediaTrack,
     player: Player?,
     isPlaying: Boolean,
+    isBuffering: Boolean,
     accentColor: Color,
     gestureHudLabel: String?,
     gestureHudKind: String?,
     onBrightnessDelta: (Float) -> Unit,
     onVolumeDelta: (Float) -> Unit,
+    onTogglePlayPause: () -> Unit,
     onDoubleTapSeek: (Long) -> Unit,
     onFullscreenClick: () -> Unit
 ) {
-    GlassCard(
+    var showOverlayControls by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showOverlayControls, isPlaying) {
+        if (showOverlayControls && isPlaying) {
+            delay(2800L)
+            showOverlayControls = false
+        }
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 9f),
-        cornerRadius = 22.dp
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .pointerInput(track.id) {
-                    detectVerticalDragGestures { change, dragAmount ->
-                        change.consume()
-                        val normalizedDelta = -dragAmount / size.height.coerceAtLeast(1)
-                        if (change.position.x < size.width / 2f) {
-                            onBrightnessDelta(normalizedDelta * 1.2f)
-                        } else {
-                            onVolumeDelta(normalizedDelta * 1.2f)
-                        }
+            .aspectRatio(16f / 9f)
+            .background(Color.Black)
+            .pointerInput(track.id) {
+                detectVerticalDragGestures { change, dragAmount ->
+                    change.consume()
+                    val normalizedDelta = -dragAmount / size.height.coerceAtLeast(1)
+                    if (change.position.x < size.width / 2f) {
+                        onBrightnessDelta(normalizedDelta * 1.2f)
+                    } else {
+                        onVolumeDelta(normalizedDelta * 1.2f)
                     }
                 }
-                .pointerInput(track.id) {
-                    detectTapGestures(
-                        onDoubleTap = { offset ->
-                            if (offset.x < size.width / 2f) onDoubleTapSeek(-10_000L)
-                            else onDoubleTapSeek(10_000L)
-                        }
-                    )
-                }
-        ) {
-            if (track.hasVideo && player != null) {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            useController = false
-                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            keepScreenOn = true
-                            this.player = player
-                        }
-                    },
-                    update = { view ->
-                        if (view.player !== player) {
-                            view.player = player
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                AudioSpectrumVisualizer(
-                    isPlaying = isPlaying,
-                    accentColor = accentColor,
-                    track = track
+            }
+            .pointerInput(track.id) {
+                detectTapGestures(
+                    onTap = { showOverlayControls = !showOverlayControls },
+                    onDoubleTap = { offset ->
+                        if (offset.x < size.width / 2f) onDoubleTapSeek(-10_000L)
+                        else onDoubleTapSeek(10_000L)
+                    }
                 )
             }
+    ) {
+        if (track.hasVideo && player != null) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        keepScreenOn = true
+                        this.player = player
+                    }
+                },
+                update = { view ->
+                    if (view.player !== player) {
+                        view.player = player
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            AudioSpectrumVisualizer(
+                isPlaying = isPlaying,
+                accentColor = accentColor,
+                track = track
+            )
+        }
 
-            // Gesture instructions hint + Fullscreen toggle
-            Row(
+        if (showOverlayControls || isBuffering) {
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))
-                    )
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .align(Alignment.Center)
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .border(1.dp, accentColor.copy(alpha = 0.7f), CircleShape),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "Drag L: Brightness • R: Volume",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = PureWhite.copy(alpha = 0.78f)
-                )
-                IconButton(
-                    onClick = onFullscreenClick,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("video_fullscreen_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Fullscreen,
-                        contentDescription = "Fullscreen Landscape",
-                        tint = PureWhite
+                if (isBuffering) {
+                    CircularProgressIndicator(
+                        color = accentColor,
+                        modifier = Modifier.size(28.dp),
+                        strokeWidth = 2.5.dp
                     )
+                } else {
+                    IconButton(onClick = onTogglePlayPause, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = "Play/Pause Video",
+                            tint = PureWhite,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
                 }
             }
+        }
 
-            if (gestureHudLabel != null) {
-                GestureHudPill(
-                    kind = gestureHudKind,
-                    label = gestureHudLabel,
-                    accentColor = accentColor,
-                    modifier = Modifier.align(Alignment.Center)
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))
+                )
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Tap: Kontrol • Double-tap: ±10s • Geser L/R: Cahaya/Vol",
+                style = MaterialTheme.typography.labelSmall,
+                color = PureWhite.copy(alpha = 0.8f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onFullscreenClick,
+                modifier = Modifier
+                    .size(40.dp)
+                    .testTag("video_fullscreen_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Fullscreen,
+                    contentDescription = "Fullscreen Landscape",
+                    tint = PureWhite
                 )
             }
+        }
+
+        if (gestureHudLabel != null) {
+            GestureHudPill(
+                kind = gestureHudKind,
+                label = gestureHudLabel,
+                accentColor = accentColor,
+                modifier = Modifier.align(Alignment.Center)
+            )
         }
     }
 }

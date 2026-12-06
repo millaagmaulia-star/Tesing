@@ -33,10 +33,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.QueueMusic
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -60,21 +62,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.MediaTrack
 import com.example.ui.components.AddToPlaylistSheet
-import com.example.ui.components.AudioEffectsSheet
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.DynamicMeshBackground
 import com.example.ui.components.GenrePreferencesSheet
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.screens.AnimatedSplashScreen
+import com.example.ui.screens.EqualizerBottomSheet
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
-import com.example.ui.screens.PlaylistsScreen
+import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AuraPlayTheme
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SubtleGlassBorder
@@ -86,9 +91,10 @@ private enum class MainTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    DISCOVER("Discover", Icons.Rounded.Home, Icons.Outlined.Home),
-    LIBRARY("Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
-    PLAYLISTS("Playlists", Icons.Rounded.QueueMusic, Icons.Outlined.QueueMusic)
+    BERANDA("Beranda", Icons.Rounded.Home, Icons.Outlined.Home),
+    SEARCH("Search", Icons.Rounded.Search, Icons.Outlined.Search),
+    PERPUSTAKAAN("Perpustakaan", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
+    PENGATURAN("Pengaturan", Icons.Rounded.Settings, Icons.Outlined.Settings)
 }
 
 class MainActivity : ComponentActivity() {
@@ -127,8 +133,12 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
     val youtubeTrendingTracks by viewModel.youtubeTrendingTracks.collectAsStateWithLifecycle()
     val youtubeSearchResults by viewModel.youtubeSearchResults.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchFilter by viewModel.searchFilter.collectAsStateWithLifecycle()
     val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
+    val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val isSearchingYouTube by viewModel.isSearchingYouTube.collectAsStateWithLifecycle()
+    val isLoadingMoreSearch by viewModel.isLoadingMoreSearch.collectAsStateWithLifecycle()
+    val hasNextSearchPage by viewModel.hasNextSearchPage.collectAsStateWithLifecycle()
     val isLoadingTrending by viewModel.isLoadingTrending.collectAsStateWithLifecycle()
     val hasActiveSearch by viewModel.hasActiveSearch.collectAsStateWithLifecycle()
     val youtubeError by viewModel.youtubeError.collectAsStateWithLifecycle()
@@ -142,7 +152,7 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
     val palette by viewModel.paletteColors.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
     val player by viewModel.playbackController.player.collectAsStateWithLifecycle()
-    val effectsState by viewModel.audioEffectsState.collectAsStateWithLifecycle()
+    val eqState by viewModel.equalizerState.collectAsStateWithLifecycle()
     val isNowPlayingExpanded by viewModel.isNowPlayingExpanded.collectAsStateWithLifecycle()
     val isFullscreenVideo by viewModel.isFullscreenVideo.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -180,11 +190,11 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
         label = "main_accent"
     )
 
-    var currentTab by remember { mutableStateOf(MainTab.DISCOVER) }
+    var currentTab by remember { mutableStateOf(MainTab.BERANDA) }
     var trackForPlaylistSheet by remember { mutableStateOf<MediaTrack?>(null) }
     var showCreatePlaylistWithTrack by remember { mutableStateOf<MediaTrack?>(null) }
     var showGenrePrefs by remember { mutableStateOf(false) }
-    var showAudioEffects by remember { mutableStateOf(false) }
+    var showEqualizerSheet by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -270,7 +280,13 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                                                 contentDescription = tab.label
                                             )
                                         },
-                                        label = { Text(tab.label) },
+                                        label = {
+                                            Text(
+                                                text = tab.label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
                                         colors = NavigationRailItemDefaults.colors(
                                             selectedIconColor = animatedAccent,
                                             selectedTextColor = PureWhite,
@@ -285,65 +301,104 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
 
                         Box(modifier = Modifier.weight(1f)) {
                             when (currentTab) {
-                                MainTab.DISCOVER -> HomeScreen(
+                                MainTab.BERANDA -> HomeScreen(
                                     tracks = allTracks,
                                     recommendations = recommendations,
                                     youtubeTrendingTracks = youtubeTrendingTracks,
-                                    youtubeSearchResults = youtubeSearchResults,
-                                    searchQuery = searchQuery,
-                                    searchSuggestions = searchSuggestions,
-                                    isSearchingYouTube = isSearchingYouTube,
                                     isLoadingTrending = isLoadingTrending,
-                                    hasActiveSearch = hasActiveSearch,
-                                    youtubeError = youtubeError,
                                     currentTrackId = playerState.currentTrack?.id,
                                     favoriteIds = favoriteIds,
                                     offlineMap = offlineMap,
                                     downloadProgress = downloadProgress,
                                     offlineModeEnabled = offlineModeEnabled,
                                     accentColor = animatedAccent,
-                                    onSearchQueryChanged = { viewModel.onSearchQueryChanged(it) },
-                                    onSubmitYouTubeSearch = { viewModel.submitYouTubeSearch(it) },
-                                    onClearYouTubeSearch = { viewModel.clearYouTubeSearch() },
+                                    onOpenSearchTab = { currentTab = MainTab.SEARCH },
                                     onRefreshTrending = { viewModel.loadYouTubeTrending() },
                                     onPlayTrack = { track, queue, startInVideo ->
                                         viewModel.playTrack(track, queue, startInVideo)
-                                        if (startInVideo) viewModel.openNowPlaying()
+                                        if (startInVideo || (track.isYouTube && track.hasVideo)) {
+                                            viewModel.openNowPlaying()
+                                        }
                                     },
                                     onToggleFavorite = { viewModel.toggleFavorite(it) },
                                     onToggleDownload = { viewModel.toggleDownloadTrack(it) },
                                     onAddToPlaylist = { trackForPlaylistSheet = it },
                                     onOpenGenrePreferences = { showGenrePrefs = true },
-                                    onOpenAudioEffects = { showAudioEffects = true },
+                                    onOpenAudioEffects = { showEqualizerSheet = true },
                                     onToggleOfflineMode = { viewModel.toggleOfflineMode(it) }
                                 )
 
-                                MainTab.LIBRARY -> LibraryScreen(
+                                MainTab.SEARCH -> SearchScreen(
+                                    searchQuery = searchQuery,
+                                    selectedFilter = searchFilter,
+                                    searchSuggestions = searchSuggestions,
+                                    searchHistory = searchHistory,
+                                    searchResults = youtubeSearchResults,
+                                    isSearching = isSearchingYouTube,
+                                    isLoadingMore = isLoadingMoreSearch,
+                                    hasNextPage = hasNextSearchPage,
+                                    hasActiveSearch = hasActiveSearch,
+                                    searchError = youtubeError,
+                                    currentTrackId = playerState.currentTrack?.id,
+                                    isPlaying = playerState.isPlaying,
+                                    favoriteIds = favoriteIds,
+                                    offlineMap = offlineMap,
+                                    accentColor = animatedAccent,
+                                    onQueryChanged = { viewModel.onSearchQueryChanged(it) },
+                                    onSelectFilter = { viewModel.onSelectSearchFilter(it) },
+                                    onSubmitSearch = { viewModel.submitYouTubeSearch(it) },
+                                    onLoadMore = { viewModel.loadMoreSearchResults() },
+                                    onClearSearch = { viewModel.clearYouTubeSearch() },
+                                    onRemoveHistoryItem = { viewModel.removeSearchHistoryItem(it) },
+                                    onClearHistory = { viewModel.clearSearchHistory() },
+                                    onPlayTrack = { track, queue, startInVideo ->
+                                        viewModel.playTrack(track, queue, startInVideo)
+                                        if (startInVideo || (track.isYouTube && track.hasVideo)) {
+                                            viewModel.openNowPlaying()
+                                        }
+                                    },
+                                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                    onToggleDownload = { viewModel.toggleDownloadTrack(it) },
+                                    onAddToPlaylist = { trackForPlaylistSheet = it }
+                                )
+
+                                MainTab.PERPUSTAKAAN -> LibraryScreen(
                                     allTracks = unfilteredTracks,
                                     offlineTracksMap = offlineMap,
                                     downloadProgress = downloadProgress,
                                     favoriteIds = favoriteIds,
+                                    playlistsState = playlistsState,
+                                    eqState = eqState,
                                     currentTrackId = playerState.currentTrack?.id,
                                     offlineModeEnabled = offlineModeEnabled,
                                     hasMediaPermissions = hasMediaPermissions,
                                     accentColor = animatedAccent,
                                     onToggleOfflineMode = { viewModel.toggleOfflineMode(it) },
                                     onRefreshDeviceMedia = { viewModel.refreshLocalMedia() },
-                                    onPlayTrack = { track -> viewModel.playTrack(track, unfilteredTracks) },
+                                    onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
                                     onToggleFavorite = { viewModel.toggleFavorite(it) },
                                     onToggleDownload = { viewModel.toggleDownloadTrack(it) },
-                                    onAddToPlaylist = { trackForPlaylistSheet = it }
-                                )
-
-                                MainTab.PLAYLISTS -> PlaylistsScreen(
-                                    playlistsState = playlistsState,
-                                    allTracks = unfilteredTracks,
-                                    accentColor = animatedAccent,
+                                    onAddToPlaylist = { trackForPlaylistSheet = it },
                                     onCreatePlaylist = { name, desc -> viewModel.createPlaylist(name, desc) },
                                     onRenamePlaylist = { pl, name, desc -> viewModel.renamePlaylist(pl, name, desc) },
                                     onDeletePlaylist = { viewModel.deletePlaylist(it) },
                                     onRemoveTrackFromPlaylist = { pl, track -> viewModel.toggleTrackInPlaylist(pl, track) },
-                                    onPlayPlaylist = { queue, startTrack -> viewModel.playTrack(startTrack, queue) }
+                                    onPlayPlaylist = { queue, startTrack -> viewModel.playTrack(startTrack, queue) },
+                                    onSelectEqPreset = { viewModel.selectEqualizerPreset(it) },
+                                    onDeleteEqPreset = { viewModel.deleteCustomEqualizerPreset(it) },
+                                    onOpenEqualizer = { showEqualizerSheet = true }
+                                )
+
+                                MainTab.PENGATURAN -> SettingsScreen(
+                                    eqState = eqState,
+                                    offlineModeEnabled = offlineModeEnabled,
+                                    preferredGenres = syncPrefs.preferredGenres,
+                                    hasMediaPermissions = hasMediaPermissions,
+                                    accentColor = animatedAccent,
+                                    onOpenEqualizer = { showEqualizerSheet = true },
+                                    onToggleOfflineMode = { viewModel.toggleOfflineMode(it) },
+                                    onOpenGenrePreferences = { showGenrePrefs = true },
+                                    onRefreshDeviceMedia = { viewModel.refreshLocalMedia() }
                                 )
                             }
 
@@ -392,7 +447,8 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                         onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
                         onToggleFavorite = { viewModel.toggleFavorite(activeTrack) },
                         onToggleDownload = { viewModel.toggleDownloadTrack(activeTrack) },
-                        onAddToPlaylist = { trackForPlaylistSheet = activeTrack }
+                        onAddToPlaylist = { trackForPlaylistSheet = activeTrack },
+                        onOpenEqualizer = { showEqualizerSheet = true }
                     )
                 }
             }
@@ -430,13 +486,19 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                 )
             }
 
-            if (showAudioEffects) {
-                AudioEffectsSheet(
-                    effectsState = effectsState,
-                    onDismiss = { showAudioEffects = false },
-                    onToggleEnabled = { viewModel.setAudioEffectsEnabled(it) },
-                    onSelectPreset = { viewModel.selectEqPreset(it) },
-                    onBassBoostChanged = { viewModel.setBassBoost(it) }
+            if (showEqualizerSheet) {
+                EqualizerBottomSheet(
+                    eqState = eqState,
+                    accentColor = animatedAccent,
+                    onDismiss = { showEqualizerSheet = false },
+                    onToggleEnabled = { viewModel.setEqualizerEnabled(it) },
+                    onBandChanged = { index, gain -> viewModel.setEqualizerBand(index, gain) },
+                    onSubwooferChanged = { viewModel.setSubwooferPercent(it) },
+                    onPreAmpChanged = { viewModel.setPreAmpDb(it) },
+                    onSelectPreset = { viewModel.selectEqualizerPreset(it) },
+                    onSaveCustomPreset = { viewModel.saveCustomEqualizerPreset(it) },
+                    onRenamePreset = { preset, newName -> viewModel.renameCustomEqualizerPreset(preset, newName) },
+                    onDeletePreset = { viewModel.deleteCustomEqualizerPreset(it) }
                 )
             }
         }
@@ -472,7 +534,16 @@ private fun GlassBottomNavigationBar(
                             contentDescription = tab.label
                         )
                     },
-                    label = { Text(tab.label) },
+                    label = {
+                        Text(
+                            text = tab.label,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    alwaysShowLabel = true,
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = accentColor,
                         selectedTextColor = PureWhite,
