@@ -59,6 +59,11 @@ class PlaybackController(private val context: Context) {
 
     private var trackCatalogMap: Map<String, MediaTrack> = emptyMap()
     private var offlineMap: Map<String, OfflineTrackEntity> = emptyMap()
+    private var trackResolver: (suspend (MediaTrack) -> MediaTrack?)? = null
+
+    fun setTrackResolver(resolver: suspend (MediaTrack) -> MediaTrack?) {
+        trackResolver = resolver
+    }
 
     fun connectIfNeeded() {
         if (controllerFuture != null || mediaController != null) return
@@ -133,6 +138,9 @@ class PlaybackController(private val context: Context) {
                         playbackError = null
                     )
                 }
+                if (matched != null && matched.isYouTube && matched.audioStreamUrl.isBlank()) {
+                    resolveTrackInQueue(matched)
+                }
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -171,6 +179,42 @@ class PlaybackController(private val context: Context) {
         }
     }
 
+    private fun resolveTrackInQueue(unresolved: MediaTrack) {
+        val resolver = trackResolver ?: return
+        val controller = mediaController ?: return
+        scope.launch {
+            _state.update { it.copy(isBuffering = true) }
+            val resolved = runCatching { resolver(unresolved) }.getOrNull()
+            if (resolved != null && resolved.audioStreamUrl.isNotBlank()) {
+                trackCatalogMap = trackCatalogMap + (resolved.id to resolved)
+                val updatedQueue = _state.value.queue.map { if (it.id == resolved.id) resolved else it }
+                val mode = _state.value.playbackMode
+                val idx = controller.currentMediaItemIndex
+                if (idx >= 0 && controller.currentMediaItem?.mediaId == resolved.id) {
+                    runCatching {
+                        controller.replaceMediaItem(idx, toMediaItem(resolved, mode))
+                        controller.prepare()
+                        controller.play()
+                    }
+                }
+                _state.update {
+                    it.copy(
+                        currentTrack = if (it.currentTrack?.id == resolved.id) resolved else it.currentTrack,
+                        queue = updatedQueue,
+                        durationMs = resolved.durationMs.takeIf { d -> d > 0L } ?: it.durationMs
+                    )
+                }
+            } else {
+                _state.update {
+                    it.copy(
+                        isBuffering = false,
+                        playbackError = "Unable to load stream for \"${unresolved.title}\""
+                    )
+                }
+            }
+        }
+    }
+
     private fun startPositionTicker() {
         positionJob?.cancel()
         positionJob = scope.launch {
@@ -185,6 +229,22 @@ class PlaybackController(private val context: Context) {
                 }
                 delay(350L)
             }
+        }
+    }
+
+    fun setPreparingTrack(track: MediaTrack, queue: List<MediaTrack>, startInVideo: Boolean = false) {
+        val orderedQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
+        _state.update {
+            it.copy(
+                currentTrack = track,
+                queue = orderedQueue,
+                playbackMode = if (startInVideo && track.hasVideo) PlaybackMode.VIDEO else PlaybackMode.AUDIO,
+                isBuffering = true,
+                isPlaying = false,
+                positionMs = 0L,
+                durationMs = track.durationMs,
+                playbackError = null
+            )
         }
     }
 
@@ -217,13 +277,17 @@ class PlaybackController(private val context: Context) {
         try {
             val orderedQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
             val startIndex = orderedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-            val mediaItems = orderedQueue.map { toMediaItem(it) }
+            val targetMode = if (startInVideo && track.hasVideo) PlaybackMode.VIDEO else _state.value.playbackMode
+            val mediaItems = orderedQueue.map { itemTrack ->
+                val itemMode = if (itemTrack.id == track.id) targetMode else PlaybackMode.AUDIO
+                toMediaItem(itemTrack, itemMode)
+            }
 
             _state.update {
                 it.copy(
                     currentTrack = track,
                     queue = orderedQueue,
-                    playbackMode = if (startInVideo && track.hasVideo) PlaybackMode.VIDEO else it.playbackMode,
+                    playbackMode = targetMode,
                     playbackError = null
                 )
             }
@@ -244,7 +308,29 @@ class PlaybackController(private val context: Context) {
     }
 
     fun setPlaybackMode(mode: PlaybackMode) {
+        val prevMode = _state.value.playbackMode
         _state.update { it.copy(playbackMode = mode) }
+        if (prevMode == mode) return
+
+        val controller = mediaController ?: return
+        val track = _state.value.currentTrack ?: return
+        val currentUri = controller.currentMediaItem?.localConfiguration?.uri?.toString()
+        val desiredUri = resolveUriForTrack(track, mode).toString()
+
+        if (!desiredUri.isBlank() && currentUri != null && currentUri != desiredUri) {
+            try {
+                val resumePos = controller.currentPosition.coerceAtLeast(0L)
+                val shouldPlay = controller.playWhenReady || controller.isPlaying
+                val currentIdx = controller.currentMediaItemIndex.coerceAtLeast(0)
+                val updatedItem = toMediaItem(track, mode)
+                controller.replaceMediaItem(currentIdx, updatedItem)
+                controller.seekTo(currentIdx, resumePos)
+                controller.prepare()
+                controller.playWhenReady = shouldPlay
+            } catch (t: Throwable) {
+                Log.w("PlaybackController", "Seamless mode swap fallback", t)
+            }
+        }
     }
 
     fun togglePlayPause() {
@@ -323,14 +409,20 @@ class PlaybackController(private val context: Context) {
         _state.update { it.copy(playbackError = null) }
     }
 
-    private fun toMediaItem(track: MediaTrack): MediaItem {
+    private fun resolveUriForTrack(track: MediaTrack, mode: PlaybackMode): Uri {
         val offlineRecord = offlineMap[track.id]
         val localFile = offlineRecord?.localFilePath?.let { File(it) }?.takeIf { it.exists() }
-        val resolvedUri = when {
+        return when {
             localFile != null -> Uri.fromFile(localFile)
-            track.videoStreamUrl != null -> Uri.parse(track.videoStreamUrl)
-            else -> Uri.parse(track.audioStreamUrl)
+            mode == PlaybackMode.VIDEO && !track.videoStreamUrl.isNullOrBlank() -> Uri.parse(track.videoStreamUrl)
+            track.audioStreamUrl.isNotBlank() -> Uri.parse(track.audioStreamUrl)
+            !track.videoStreamUrl.isNullOrBlank() -> Uri.parse(track.videoStreamUrl)
+            else -> Uri.EMPTY
         }
+    }
+
+    private fun toMediaItem(track: MediaTrack, mode: PlaybackMode = PlaybackMode.AUDIO): MediaItem {
+        val resolvedUri = resolveUriForTrack(track, mode)
 
         val artworkUri = when {
             track.artworkUri != null -> Uri.parse(track.artworkUri)

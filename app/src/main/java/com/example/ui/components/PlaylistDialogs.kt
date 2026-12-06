@@ -48,10 +48,10 @@ import com.example.ui.theme.PureWhite
 
 fun shareTrackToSocial(context: Context, track: MediaTrack) {
     val modeLabel = if (track.hasVideo) "Music & Video" else "Audio"
-    val message = "Listening to \"${track.title}\" by ${track.artist} ($modeLabel) on AuraPlay\n${track.shareUrl}"
+    val message = "Listening to \"${track.title}\" by ${track.artist} ($modeLabel) on RASmusic\n${track.shareUrl}"
     val sendIntent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "AuraPlay — ${track.title}")
+        putExtra(Intent.EXTRA_SUBJECT, "RASmusic — ${track.title}")
         putExtra(Intent.EXTRA_TEXT, message)
     }
     val chooser = Intent.createChooser(sendIntent, "Share ${track.title}")

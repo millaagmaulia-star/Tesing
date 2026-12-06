@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Music Player</string>
+    <string name="app_name">RASmusic</string>
     <string name="default_web_client_id">dummy_client_id</string>
     <string name="sign_in_google">Sign in with Google</string>
     <string name="sign_in">Sign in</string>

@@ -1,6 +1,6 @@
 {
-  "name": "AuraPlay",
-  "description": "Modern Dynamic Glassmorphism streaming & offline audio/video player with Media3, Palette theming, synced playlists, and smart recommendations.",
+  "name": "RASmusic",
+  "description": "Modern Dynamic Glassmorphism audio & video player with YouTube streaming (NewPipeExtractor), Media3, Palette theming, and offline library.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

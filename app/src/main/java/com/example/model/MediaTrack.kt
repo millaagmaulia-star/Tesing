@@ -20,8 +20,10 @@ data class MediaTrack(
     val videoStreamUrl: String? = null,
     val isLocalDeviceFile: Boolean = false,
     val isBundledOffline: Boolean = false,
+    val isYouTube: Boolean = false,
+    val sourceUrl: String? = null,
     val hasVideo: Boolean = videoStreamUrl != null,
-    val shareUrl: String = audioStreamUrl
+    val shareUrl: String = sourceUrl ?: audioStreamUrl
 )
 
 data class RecommendedTrack(

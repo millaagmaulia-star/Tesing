@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -69,6 +70,7 @@ import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.DynamicMeshBackground
 import com.example.ui.components.GenrePreferencesSheet
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.screens.AnimatedSplashScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
@@ -96,7 +98,22 @@ class MainActivity : ComponentActivity() {
         setContent {
             AuraPlayTheme {
                 val viewModel: AuraPlayViewModel = viewModel(factory = AuraPlayViewModel.Factory)
-                AuraPlayMainContent(viewModel = viewModel)
+                var showSplash by remember { mutableStateOf(true) }
+
+                Crossfade(
+                    targetState = showSplash,
+                    animationSpec = tween(durationMillis = 550),
+                    label = "splash_to_main"
+                ) { isSplashVisible ->
+                    if (isSplashVisible) {
+                        AnimatedSplashScreen(
+                            onInitBackground = { viewModel.initializeStreamingEngine() },
+                            onSplashFinished = { showSplash = false }
+                        )
+                    } else {
+                        AuraPlayMainContent(viewModel = viewModel)
+                    }
+                }
             }
         }
     }
@@ -107,6 +124,14 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     val unfilteredTracks by viewModel.allMergedTracksUnfiltered.collectAsStateWithLifecycle()
     val recommendations by viewModel.recommendations.collectAsStateWithLifecycle()
+    val youtubeTrendingTracks by viewModel.youtubeTrendingTracks.collectAsStateWithLifecycle()
+    val youtubeSearchResults by viewModel.youtubeSearchResults.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
+    val isSearchingYouTube by viewModel.isSearchingYouTube.collectAsStateWithLifecycle()
+    val isLoadingTrending by viewModel.isLoadingTrending.collectAsStateWithLifecycle()
+    val hasActiveSearch by viewModel.hasActiveSearch.collectAsStateWithLifecycle()
+    val youtubeError by viewModel.youtubeError.collectAsStateWithLifecycle()
     val playlistsState by viewModel.playlistsState.collectAsStateWithLifecycle()
     val syncPrefs by viewModel.syncPreferences.collectAsStateWithLifecycle()
     val offlineMap by viewModel.offlineTracksMap.collectAsStateWithLifecycle()
@@ -263,14 +288,26 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                                 MainTab.DISCOVER -> HomeScreen(
                                     tracks = allTracks,
                                     recommendations = recommendations,
+                                    youtubeTrendingTracks = youtubeTrendingTracks,
+                                    youtubeSearchResults = youtubeSearchResults,
+                                    searchQuery = searchQuery,
+                                    searchSuggestions = searchSuggestions,
+                                    isSearchingYouTube = isSearchingYouTube,
+                                    isLoadingTrending = isLoadingTrending,
+                                    hasActiveSearch = hasActiveSearch,
+                                    youtubeError = youtubeError,
                                     currentTrackId = playerState.currentTrack?.id,
                                     favoriteIds = favoriteIds,
                                     offlineMap = offlineMap,
                                     downloadProgress = downloadProgress,
                                     offlineModeEnabled = offlineModeEnabled,
                                     accentColor = animatedAccent,
-                                    onPlayTrack = { track, startInVideo ->
-                                        viewModel.playTrack(track, allTracks, startInVideo)
+                                    onSearchQueryChanged = { viewModel.onSearchQueryChanged(it) },
+                                    onSubmitYouTubeSearch = { viewModel.submitYouTubeSearch(it) },
+                                    onClearYouTubeSearch = { viewModel.clearYouTubeSearch() },
+                                    onRefreshTrending = { viewModel.loadYouTubeTrending() },
+                                    onPlayTrack = { track, queue, startInVideo ->
+                                        viewModel.playTrack(track, queue, startInVideo)
                                         if (startInVideo) viewModel.openNowPlaying()
                                     },
                                     onToggleFavorite = { viewModel.toggleFavorite(it) },
