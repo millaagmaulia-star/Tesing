@@ -13,10 +13,10 @@ import com.example.data.RecommendationEngine
 import com.example.data.local.AuraPlayDatabase
 import com.example.data.local.ListeningHistoryEntity
 import com.example.data.local.LocalMediaScanner
-import com.example.data.local.LocalPlaylistRepository
 import com.example.data.local.OfflineDownloadManager
 import com.example.data.local.OfflineTrackEntity
 import com.example.data.local.PreferencesDataStore
+import com.example.data.remote.PlaylistRepository
 import com.example.media.AudioEffectsUiState
 import com.example.media.AuraPlayMediaService
 import com.example.media.PlaybackController
@@ -46,7 +46,7 @@ sealed interface UiState<out T> {
 
 class AuraPlayViewModel(
     private val appContext: Context,
-    private val repository: LocalPlaylistRepository,
+    private val repository: PlaylistRepository,
     private val database: AuraPlayDatabase,
     private val localMediaScanner: LocalMediaScanner,
     private val downloadManager: OfflineDownloadManager,
@@ -365,7 +365,7 @@ class AuraPlayViewModel(
                 val prefsStore = PreferencesDataStore(app.applicationContext)
                 AuraPlayViewModel(
                     appContext = app.applicationContext,
-                    repository = LocalPlaylistRepository(database.playlistDao(), prefsStore),
+                    repository = PlaylistRepository(prefsStore),
                     database = database,
                     localMediaScanner = LocalMediaScanner(app.applicationContext),
                     downloadManager = OfflineDownloadManager(app.applicationContext, database.offlineTrackDao()),
