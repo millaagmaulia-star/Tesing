@@ -8,16 +8,17 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.R
 import com.example.data.MediaCatalog
 import com.example.data.RecommendationEngine
 import com.example.data.local.AuraPlayDatabase
 import com.example.data.local.ListeningHistoryEntity
 import com.example.data.local.LocalMediaScanner
+import com.example.data.local.LocalPlaylistRepository
 import com.example.data.local.OfflineDownloadManager
 import com.example.data.local.OfflineTrackEntity
 import com.example.data.local.PreferencesDataStore
-import com.example.data.remote.PlaylistRepository
+import com.example.media.AudioEffectsUiState
+import com.example.media.AuraPlayMediaService
 import com.example.media.PlaybackController
 import com.example.media.PlayerUiState
 import com.example.model.MediaTrack
@@ -27,9 +28,6 @@ import com.example.model.SyncedPlaylist
 import com.example.model.UserSyncPreferences
 import com.example.ui.theme.DynamicPaletteColors
 import com.example.ui.theme.PaletteExtractor
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,7 +36,6 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface UiState<out T> {
@@ -49,13 +46,12 @@ sealed interface UiState<out T> {
 
 class AuraPlayViewModel(
     private val appContext: Context,
-    private val repository: PlaylistRepository,
+    private val repository: LocalPlaylistRepository,
     private val database: AuraPlayDatabase,
     private val localMediaScanner: LocalMediaScanner,
     private val downloadManager: OfflineDownloadManager,
     private val prefsStore: PreferencesDataStore,
-    val playbackController: PlaybackController,
-    val currentUserId: String
+    val playbackController: PlaybackController
 ) : ViewModel() {
 
     private val catalogTracks = MediaCatalog.getCatalogTracks(appContext)
@@ -74,6 +70,10 @@ class AuraPlayViewModel(
 
     val playerState: StateFlow<PlayerUiState> = playbackController.state
     val downloadProgress: StateFlow<Map<String, Float>> = downloadManager.downloadProgress
+    val audioEffectsState: StateFlow<AudioEffectsUiState> = AuraPlayMediaService.sharedEffectsManager.state
+
+    val hasPromptedPermissions: StateFlow<Boolean> = prefsStore.hasPromptedPermissions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
 
     val offlineModeEnabled: StateFlow<Boolean> = prefsStore.offlineModeEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
@@ -102,33 +102,21 @@ class AuraPlayViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), catalogTracks)
 
     val playlistsState: StateFlow<UiState<List<SyncedPlaylist>>> =
-        repository.observePlaylists(currentUserId)
+        repository.observePlaylists()
             .map<List<SyncedPlaylist>, UiState<List<SyncedPlaylist>>> { UiState.Success(it) }
             .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w("AuraPlayVM", "Error observing playlists", rootError)
-                emit(UiState.Error(rootError.message ?: "Failed to sync playlists"))
+                Log.w("AuraPlayVM", "Error observing local playlists", error)
+                emit(UiState.Error(error.localizedMessage ?: "Failed to load playlists"))
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val syncPreferences: StateFlow<UserSyncPreferences> =
-        repository.observePreferences(currentUserId)
-            .map { it ?: UserSyncPreferences(userId = currentUserId, preferredGenres = listOf("Synthwave", "Ambient")) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                emit(UserSyncPreferences(userId = currentUserId, preferredGenres = listOf("Synthwave", "Ambient")))
-            }
+        repository.observePreferences()
+            .catch { emit(UserSyncPreferences()) }
             .stateIn(
                 viewModelScope,
                 SharingStarted.WhileSubscribed(5000L),
-                UserSyncPreferences(userId = currentUserId, preferredGenres = listOf("Synthwave", "Ambient"))
+                UserSyncPreferences()
             )
 
     val listeningHistory: StateFlow<List<ListeningHistoryEntity>> =
@@ -151,7 +139,6 @@ class AuraPlayViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     init {
-        playbackController.connect()
         refreshLocalMedia()
         observeActiveArtworkForPalette()
     }
@@ -163,9 +150,17 @@ class AuraPlayViewModel(
                 val track = state.currentTrack ?: catalogTracks.firstOrNull()
                 if (track != null && track.id != lastTrackId) {
                     lastTrackId = track.id
-                    _paletteColors.value = PaletteExtractor.extractForTrack(appContext, track)
+                    _paletteColors.value = runCatching {
+                        PaletteExtractor.extractForTrack(appContext, track)
+                    }.getOrDefault(DynamicPaletteColors())
                 }
             }
+        }
+    }
+
+    fun markPermissionsPrompted() {
+        viewModelScope.launch {
+            prefsStore.markPermissionsPrompted()
         }
     }
 
@@ -174,8 +169,12 @@ class AuraPlayViewModel(
         _hasMediaPermissions.value = granted
         if (granted) {
             viewModelScope.launch {
-                _localDeviceTracks.value = localMediaScanner.scanDeviceMedia()
+                _localDeviceTracks.value = runCatching {
+                    localMediaScanner.scanDeviceMedia()
+                }.getOrDefault(emptyList())
             }
+        } else {
+            _localDeviceTracks.value = emptyList()
         }
     }
 
@@ -234,41 +233,35 @@ class AuraPlayViewModel(
             } else {
                 listOf(track.id) + currentFavs
             }
-            val result = repository.saveSyncPreferences(
-                userId = currentUserId,
+            repository.savePreferences(
                 favoriteTrackIds = updatedFavs,
                 preferredGenres = current.preferredGenres,
                 recentTrackIds = current.recentTrackIds
             )
-            if (result.isFailure) {
-                _statusMessage.value = result.exceptionOrNull()?.localizedMessage ?: "Failed to sync favorite"
-            }
         }
     }
 
     fun updatePreferredGenres(genres: List<String>) {
         viewModelScope.launch {
             val current = syncPreferences.value
-            val result = repository.saveSyncPreferences(
-                userId = currentUserId,
+            val result = repository.savePreferences(
                 favoriteTrackIds = current.favoriteTrackIds,
                 preferredGenres = genres,
                 recentTrackIds = current.recentTrackIds
             )
-            _statusMessage.value = if (result.isSuccess) "Preferences synced across devices"
-            else result.exceptionOrNull()?.localizedMessage ?: "Sync failed"
+            _statusMessage.value = if (result.isSuccess) "Preferences updated"
+            else result.exceptionOrNull()?.localizedMessage ?: "Save failed"
         }
     }
 
     fun createPlaylist(name: String, description: String, initialTrackIds: List<String> = emptyList()) {
         viewModelScope.launch {
             val result = repository.createPlaylist(
-                userId = currentUserId,
                 name = name,
                 description = description,
                 initialTrackIds = initialTrackIds
             )
-            _statusMessage.value = if (result.isSuccess) "Playlist \"$name\" created & synced"
+            _statusMessage.value = if (result.isSuccess) "Playlist \"$name\" created"
             else result.exceptionOrNull()?.localizedMessage ?: "Failed to create playlist"
         }
     }
@@ -276,7 +269,6 @@ class AuraPlayViewModel(
     fun renamePlaylist(playlist: SyncedPlaylist, name: String, description: String) {
         viewModelScope.launch {
             val result = repository.updatePlaylist(
-                userId = currentUserId,
                 playlistId = playlist.id,
                 name = name,
                 description = description,
@@ -296,7 +288,6 @@ class AuraPlayViewModel(
                 playlist.trackIds + track.id
             }
             val result = repository.updatePlaylist(
-                userId = currentUserId,
                 playlistId = playlist.id,
                 name = playlist.name,
                 description = playlist.description,
@@ -313,10 +304,22 @@ class AuraPlayViewModel(
 
     fun deletePlaylist(playlistId: String) {
         viewModelScope.launch {
-            val result = repository.deletePlaylist(currentUserId, playlistId)
+            val result = repository.deletePlaylist(playlistId)
             _statusMessage.value = if (result.isSuccess) "Playlist deleted"
             else result.exceptionOrNull()?.localizedMessage ?: "Delete failed"
         }
+    }
+
+    fun setAudioEffectsEnabled(enabled: Boolean) {
+        AuraPlayMediaService.sharedEffectsManager.setEffectsEnabled(enabled)
+    }
+
+    fun selectEqPreset(index: Int) {
+        AuraPlayMediaService.sharedEffectsManager.selectPreset(index)
+    }
+
+    fun setBassBoost(strength: Int) {
+        AuraPlayMediaService.sharedEffectsManager.setBassBoost(strength)
     }
 
     fun clearStatusMessage() {
@@ -325,26 +328,27 @@ class AuraPlayViewModel(
 
     private fun recordTrackPlay(track: MediaTrack) {
         viewModelScope.launch {
-            val existing = database.listeningHistoryDao().getById(track.id)
-            database.listeningHistoryDao().upsert(
-                ListeningHistoryEntity(
-                    trackId = track.id,
-                    genre = track.genre,
-                    artist = track.artist,
-                    playCount = (existing?.playCount ?: 0) + 1,
-                    lastPlayedAtMs = System.currentTimeMillis()
+            runCatching {
+                val existing = database.listeningHistoryDao().getById(track.id)
+                database.listeningHistoryDao().upsert(
+                    ListeningHistoryEntity(
+                        trackId = track.id,
+                        genre = track.genre,
+                        artist = track.artist,
+                        playCount = (existing?.playCount ?: 0) + 1,
+                        lastPlayedAtMs = System.currentTimeMillis()
+                    )
                 )
-            )
-            prefsStore.setLastTrackId(track.id)
+                prefsStore.setLastTrackId(track.id)
 
-            val current = syncPreferences.value
-            val updatedRecents = (listOf(track.id) + current.recentTrackIds.filterNot { it == track.id }).take(50)
-            repository.saveSyncPreferences(
-                userId = currentUserId,
-                favoriteTrackIds = current.favoriteTrackIds,
-                preferredGenres = current.preferredGenres,
-                recentTrackIds = updatedRecents
-            )
+                val current = syncPreferences.value
+                val updatedRecents = (listOf(track.id) + current.recentTrackIds.filterNot { it == track.id }).take(50)
+                repository.savePreferences(
+                    favoriteTrackIds = current.favoriteTrackIds,
+                    preferredGenres = current.preferredGenres,
+                    recentTrackIds = updatedRecents
+                )
+            }
         }
     }
 
@@ -354,21 +358,19 @@ class AuraPlayViewModel(
     }
 
     companion object {
-        fun factory(userId: String) = viewModelFactory {
+        val Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) as Application
-                val dbId = app.getString(R.string.firestore_database_id)
-                val firestore = FirebaseFirestore.getInstance(dbId)
                 val database = AuraPlayDatabase.getInstance(app)
+                val prefsStore = PreferencesDataStore(app.applicationContext)
                 AuraPlayViewModel(
                     appContext = app.applicationContext,
-                    repository = PlaylistRepository(firestore),
+                    repository = LocalPlaylistRepository(database.playlistDao(), prefsStore),
                     database = database,
                     localMediaScanner = LocalMediaScanner(app.applicationContext),
                     downloadManager = OfflineDownloadManager(app.applicationContext, database.offlineTrackDao()),
-                    prefsStore = PreferencesDataStore(app.applicationContext),
-                    playbackController = PlaybackController(app.applicationContext),
-                    currentUserId = userId
+                    prefsStore = prefsStore,
+                    playbackController = PlaybackController(app.applicationContext)
                 )
             }
         }

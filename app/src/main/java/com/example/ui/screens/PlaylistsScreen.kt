@@ -157,7 +157,7 @@ fun PlaylistsScreen(
                             )
                         }
                         Text(
-                            "${playlistTracks.size} tracks • Synced across devices",
+                            "${playlistTracks.size} tracks • Saved on device",
                             style = MaterialTheme.typography.labelLarge,
                             color = accentColor
                         )
@@ -244,7 +244,7 @@ fun PlaylistsScreen(
             ) {
                 Column {
                     Text(
-                        text = "Synced Playlists",
+                        text = "Playlists",
                         style = MaterialTheme.typography.displaySmall,
                         color = PureWhite
                     )
@@ -259,7 +259,7 @@ fun PlaylistsScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Real-time cloud sync enabled",
+                            text = "Offline-ready local library",
                             style = MaterialTheme.typography.bodyMedium,
                             color = PureWhite.copy(alpha = 0.7f)
                         )

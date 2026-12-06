@@ -21,15 +21,14 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -84,8 +83,8 @@ fun HomeScreen(
     onToggleDownload: (MediaTrack) -> Unit,
     onAddToPlaylist: (MediaTrack) -> Unit,
     onOpenGenrePreferences: () -> Unit,
+    onOpenAudioEffects: () -> Unit,
     onToggleOfflineMode: (Boolean) -> Unit,
-    onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -129,16 +128,16 @@ fun HomeScreen(
                         modifier = Modifier.testTag("home_offline_toggle")
                     )
                     GlassIconButton(
+                        icon = Icons.Rounded.Equalizer,
+                        contentDescription = "Audio Equalizer",
+                        onClick = onOpenAudioEffects,
+                        modifier = Modifier.testTag("open_equalizer_button")
+                    )
+                    GlassIconButton(
                         icon = Icons.Rounded.Tune,
                         contentDescription = "Music Preferences",
                         onClick = onOpenGenrePreferences,
                         modifier = Modifier.testTag("open_preferences_button")
-                    )
-                    GlassIconButton(
-                        icon = Icons.Rounded.Logout,
-                        contentDescription = "Sign out",
-                        onClick = onSignOut,
-                        modifier = Modifier.testTag("sign_out_button")
                     )
                 }
             }

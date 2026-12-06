@@ -1,9 +1,13 @@
 package com.example
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -13,7 +17,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -24,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,29 +48,23 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.MediaTrack
-import com.example.ui.auth.AuthScreen
-import com.example.ui.auth.signOut
 import com.example.ui.components.AddToPlaylistSheet
+import com.example.ui.components.AudioEffectsSheet
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.DynamicMeshBackground
 import com.example.ui.components.GenrePreferencesSheet
@@ -82,9 +78,6 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SubtleGlassBorder
 import com.example.ui.viewmodel.AuraPlayViewModel
 import com.example.ui.viewmodel.UiState
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 
 private enum class MainTab(
     val label: String,
@@ -102,44 +95,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             AuraPlayTheme {
-                AppRoot()
+                val viewModel: AuraPlayViewModel = viewModel(factory = AuraPlayViewModel.Factory)
+                AuraPlayMainContent(viewModel = viewModel)
             }
         }
     }
 }
 
 @Composable
-private fun AppRoot() {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
-    }
-
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        key(user.uid) {
-            val viewModel: AuraPlayViewModel = viewModel(
-                key = user.uid,
-                factory = AuraPlayViewModel.factory(user.uid)
-            )
-            AuraPlayMainContent(viewModel = viewModel)
-        }
-    }
-}
-
-@Composable
 private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
-
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     val unfilteredTracks by viewModel.allMergedTracksUnfiltered.collectAsStateWithLifecycle()
     val recommendations by viewModel.recommendations.collectAsStateWithLifecycle()
@@ -149,12 +113,41 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val offlineModeEnabled by viewModel.offlineModeEnabled.collectAsStateWithLifecycle()
     val hasMediaPermissions by viewModel.hasMediaPermissions.collectAsStateWithLifecycle()
+    val hasPromptedPermissions by viewModel.hasPromptedPermissions.collectAsStateWithLifecycle()
     val palette by viewModel.paletteColors.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
     val player by viewModel.playbackController.player.collectAsStateWithLifecycle()
+    val effectsState by viewModel.audioEffectsState.collectAsStateWithLifecycle()
     val isNowPlayingExpanded by viewModel.isNowPlayingExpanded.collectAsStateWithLifecycle()
     val isFullscreenVideo by viewModel.isFullscreenVideo.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+
+    val permissionsToRequest = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                Manifest.permission.READ_MEDIA_AUDIO,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshLocalMedia()
+    }
+
+    LaunchedEffect(hasPromptedPermissions, hasMediaPermissions) {
+        if (!hasPromptedPermissions && !hasMediaPermissions) {
+            viewModel.markPermissionsPrompted()
+            runCatching {
+                permissionLauncher.launch(permissionsToRequest)
+            }
+        }
+    }
 
     val animatedAccent by animateColorAsState(
         targetValue = palette.vibrant,
@@ -166,6 +159,7 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
     var trackForPlaylistSheet by remember { mutableStateOf<MediaTrack?>(null) }
     var showCreatePlaylistWithTrack by remember { mutableStateOf<MediaTrack?>(null) }
     var showGenrePrefs by remember { mutableStateOf(false) }
+    var showAudioEffects by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -283,8 +277,8 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                                     onToggleDownload = { viewModel.toggleDownloadTrack(it) },
                                     onAddToPlaylist = { trackForPlaylistSheet = it },
                                     onOpenGenrePreferences = { showGenrePrefs = true },
-                                    onToggleOfflineMode = { viewModel.toggleOfflineMode(it) },
-                                    onSignOut = { signOut(credentialManager, scope) }
+                                    onOpenAudioEffects = { showAudioEffects = true },
+                                    onToggleOfflineMode = { viewModel.toggleOfflineMode(it) }
                                 )
 
                                 MainTab.LIBRARY -> LibraryScreen(
@@ -334,7 +328,6 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                 }
             }
 
-            // Expandable Full Now Playing Screen (Audio + Video Mode + Gestures + Fullscreen)
             AnimatedVisibility(
                 visible = isNowPlayingExpanded && playerState.currentTrack != null,
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(tween(240)),
@@ -397,6 +390,16 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                     selectedGenres = syncPrefs.preferredGenres,
                     onDismiss = { showGenrePrefs = false },
                     onSaveGenres = { viewModel.updatePreferredGenres(it) }
+                )
+            }
+
+            if (showAudioEffects) {
+                AudioEffectsSheet(
+                    effectsState = effectsState,
+                    onDismiss = { showAudioEffects = false },
+                    onToggleEnabled = { viewModel.setAudioEffectsEnabled(it) },
+                    onSelectPreset = { viewModel.selectEqPreset(it) },
+                    onBassBoostChanged = { viewModel.setBassBoost(it) }
                 )
             }
         }

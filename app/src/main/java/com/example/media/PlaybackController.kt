@@ -3,6 +3,7 @@ package com.example.media
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -48,6 +49,7 @@ class PlaybackController(private val context: Context) {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var positionJob: Job? = null
+    private var pendingPlayRequest: Triple<MediaTrack, List<MediaTrack>, Boolean>? = null
 
     private val _player = MutableStateFlow<Player?>(null)
     val player: StateFlow<Player?> = _player.asStateFlow()
@@ -58,27 +60,42 @@ class PlaybackController(private val context: Context) {
     private var trackCatalogMap: Map<String, MediaTrack> = emptyMap()
     private var offlineMap: Map<String, OfflineTrackEntity> = emptyMap()
 
-    fun connect() {
-        if (controllerFuture != null) return
-        val sessionToken = SessionToken(
-            appContext,
-            ComponentName(appContext, AuraPlayMediaService::class.java)
-        )
-        val future = MediaController.Builder(appContext, sessionToken).buildAsync()
-        controllerFuture = future
-        future.addListener(
-            {
-                runCatching {
-                    val controller = future.get()
-                    mediaController = controller
-                    _player.value = controller
-                    attachListener(controller)
-                    syncStateFromPlayer(controller)
-                    startPositionTicker()
-                }
-            },
-            ContextCompat.getMainExecutor(appContext)
-        )
+    fun connectIfNeeded() {
+        if (controllerFuture != null || mediaController != null) return
+        try {
+            val sessionToken = SessionToken(
+                appContext,
+                ComponentName(appContext, AuraPlayMediaService::class.java)
+            )
+            val future = MediaController.Builder(appContext, sessionToken).buildAsync()
+            controllerFuture = future
+            future.addListener(
+                {
+                    try {
+                        val controller = future.get()
+                        mediaController = controller
+                        _player.value = controller
+                        attachListener(controller)
+                        syncStateFromPlayer(controller)
+                        startPositionTicker()
+                        pendingPlayRequest?.let { (track, queue, startInVideo) ->
+                            pendingPlayRequest = null
+                            playTrackInternal(controller, track, queue, startInVideo)
+                        }
+                    } catch (t: Throwable) {
+                        Log.e("PlaybackController", "MediaController connection failed", t)
+                        controllerFuture = null
+                        _state.update {
+                            it.copy(playbackError = "Unable to connect audio/video engine: ${t.localizedMessage ?: "Unknown error"}")
+                        }
+                    }
+                },
+                ContextCompat.getMainExecutor(appContext)
+            )
+        } catch (t: Throwable) {
+            Log.e("PlaybackController", "Failed starting MediaController buildAsync", t)
+            controllerFuture = null
+        }
     }
 
     fun updateCatalogAndOffline(
@@ -172,39 +189,80 @@ class PlaybackController(private val context: Context) {
     }
 
     fun playTrack(track: MediaTrack, queue: List<MediaTrack>, startInVideo: Boolean = false) {
-        val controller = mediaController ?: return
-        val orderedQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
-        val startIndex = orderedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-        val mediaItems = orderedQueue.map { toMediaItem(it) }
-
-        _state.update {
-            it.copy(
-                currentTrack = track,
-                queue = orderedQueue,
-                playbackMode = if (startInVideo && track.hasVideo) PlaybackMode.VIDEO else it.playbackMode,
-                playbackError = null
-            )
+        val controller = mediaController
+        if (controller == null) {
+            // Lazy connect only when user initiates playback (avoids premature service launch in onCreate).
+            pendingPlayRequest = Triple(track, queue, startInVideo)
+            _state.update {
+                it.copy(
+                    currentTrack = track,
+                    queue = if (queue.any { q -> q.id == track.id }) queue else listOf(track) + queue,
+                    playbackMode = if (startInVideo && track.hasVideo) PlaybackMode.VIDEO else it.playbackMode,
+                    isBuffering = true,
+                    playbackError = null
+                )
+            }
+            connectIfNeeded()
+            return
         }
+        playTrackInternal(controller, track, queue, startInVideo)
+    }
 
-        controller.setMediaItems(mediaItems, startIndex, 0L)
-        controller.prepare()
-        controller.play()
+    private fun playTrackInternal(
+        controller: MediaController,
+        track: MediaTrack,
+        queue: List<MediaTrack>,
+        startInVideo: Boolean
+    ) {
+        try {
+            val orderedQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
+            val startIndex = orderedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+            val mediaItems = orderedQueue.map { toMediaItem(it) }
+
+            _state.update {
+                it.copy(
+                    currentTrack = track,
+                    queue = orderedQueue,
+                    playbackMode = if (startInVideo && track.hasVideo) PlaybackMode.VIDEO else it.playbackMode,
+                    playbackError = null
+                )
+            }
+
+            controller.setMediaItems(mediaItems, startIndex, 0L)
+            controller.prepare()
+            controller.play()
+        } catch (t: Throwable) {
+            Log.e("PlaybackController", "Error starting playback", t)
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    playbackError = t.localizedMessage ?: "Failed to start playback"
+                )
+            }
+        }
     }
 
     fun setPlaybackMode(mode: PlaybackMode) {
-        // Instant seamless UI/surface mode toggle without resetting ExoPlayer position or buffering.
         _state.update { it.copy(playbackMode = mode) }
     }
 
     fun togglePlayPause() {
-        val controller = mediaController ?: return
-        if (controller.isPlaying) {
-            controller.pause()
-        } else {
-            if (controller.playbackState == Player.STATE_IDLE && _state.value.currentTrack != null) {
-                controller.prepare()
+        val controller = mediaController ?: run {
+            _state.value.currentTrack?.let { playTrack(it, _state.value.queue) }
+            return
+        }
+        try {
+            if (controller.isPlaying) {
+                controller.pause()
+            } else {
+                if (controller.playbackState == Player.STATE_IDLE && _state.value.currentTrack != null) {
+                    controller.prepare()
+                }
+                controller.play()
             }
-            controller.play()
+        } catch (t: Throwable) {
+            Log.e("PlaybackController", "Error toggling play/pause", t)
         }
     }
 
@@ -297,7 +355,9 @@ class PlaybackController(private val context: Context) {
 
     fun release() {
         positionJob?.cancel()
-        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture?.let {
+            runCatching { MediaController.releaseFuture(it) }
+        }
         controllerFuture = null
         mediaController = null
         _player.value = null

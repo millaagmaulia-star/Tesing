@@ -29,6 +29,17 @@ data class ListeningHistoryEntity(
     val lastPlayedAtMs: Long
 )
 
+@Entity(tableName = "playlists")
+data class PlaylistEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String,
+    val trackIdsJoined: String,
+    val accentHex: String,
+    val createdAtMs: Long,
+    val updatedAtMs: Long
+)
+
 @Dao
 interface OfflineTrackDao {
     @Query("SELECT * FROM offline_tracks ORDER BY downloadedAtMs DESC")
@@ -56,14 +67,30 @@ interface ListeningHistoryDao {
     suspend fun upsert(entity: ListeningHistoryEntity)
 }
 
+@Dao
+interface PlaylistDao {
+    @Query("SELECT * FROM playlists ORDER BY updatedAtMs DESC")
+    fun observeAll(): Flow<List<PlaylistEntity>>
+
+    @Query("SELECT * FROM playlists WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): PlaylistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: PlaylistEntity)
+
+    @Query("DELETE FROM playlists WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
 @Database(
-    entities = [OfflineTrackEntity::class, ListeningHistoryEntity::class],
-    version = 1,
+    entities = [OfflineTrackEntity::class, ListeningHistoryEntity::class, PlaylistEntity::class],
+    version = 2,
     exportSchema = false
 )
 abstract class AuraPlayDatabase : RoomDatabase() {
     abstract fun offlineTrackDao(): OfflineTrackDao
     abstract fun listeningHistoryDao(): ListeningHistoryDao
+    abstract fun playlistDao(): PlaylistDao
 
     companion object {
         @Volatile
@@ -75,7 +102,10 @@ abstract class AuraPlayDatabase : RoomDatabase() {
                     context.applicationContext,
                     AuraPlayDatabase::class.java,
                     "auraplay_local.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration(true)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
