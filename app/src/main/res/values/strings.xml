@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">AuraPlay</string>
+    <string name="tagline">Dynamic Glassmorphism Audio &amp; Video</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign out</string>
+    <string name="mode_audio">Audio</string>
+    <string name="mode_video">Video</string>
+    <string name="offline_mode">Offline Mode</string>
+    <string name="recommended_for_you">Recommended For You</string>
+    <string name="synced_playlists">Synced Playlists</string>
+    <string name="local_media">Device Media</string>
+    <string name="share_track_subject">Listening on AuraPlay</string>
+    <string name="grant_media_permission">Scan Device Audio &amp; Video</string>
+</resources>

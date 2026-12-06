@@ -1,0 +1,6 @@
+{
+  "name": "AuraPlay",
+  "description": "Modern Dynamic Glassmorphism streaming & offline audio/video player with Media3, Palette theming, synced playlists, and smart recommendations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

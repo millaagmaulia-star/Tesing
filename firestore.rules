@@ -1,0 +1,109 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPlaylist(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 60 &&
+             data.description is string &&
+             data.description.size() <= 200 &&
+             data.trackIds is list &&
+             data.trackIds.size() <= 100 &&
+             (data.trackIds.size() == 0 || data.trackIds[0] is string) &&
+             (!('accentHex' in data) || (data.accentHex is string && data.accentHex.size() <= 16)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidUserPreferences(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.favoriteTrackIds is list &&
+             data.favoriteTrackIds.size() <= 200 &&
+             (data.favoriteTrackIds.size() == 0 || data.favoriteTrackIds[0] is string) &&
+             data.preferredGenres is list &&
+             data.preferredGenres.size() <= 20 &&
+             (data.preferredGenres.size() == 0 || data.preferredGenres[0] is string) &&
+             data.recentTrackIds is list &&
+             data.recentTrackIds.size() <= 50 &&
+             (data.recentTrackIds.size() == 0 || data.recentTrackIds[0] is string) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/playlists/{playlistId} {
+      allow get: if isOwner(userId) && isValidId(playlistId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(playlistId) &&
+                       incoming().keys().hasAll(['userId', 'name', 'description', 'trackIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'description', 'trackIds', 'accentHex', 'createdAt', 'updatedAt']) &&
+                       isValidPlaylist(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(playlistId) &&
+                       isValidPlaylist(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'trackIds', 'accentHex', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(playlistId);
+    }
+
+    match /users/{userId}/preferences/{prefId} {
+      allow get: if isOwner(userId) && isValidId(prefId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(prefId) &&
+                       incoming().keys().hasAll(['userId', 'favoriteTrackIds', 'preferredGenres', 'recentTrackIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'favoriteTrackIds', 'preferredGenres', 'recentTrackIds', 'createdAt', 'updatedAt']) &&
+                       isValidUserPreferences(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(prefId) &&
+                       isValidUserPreferences(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['favoriteTrackIds', 'preferredGenres', 'recentTrackIds', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(prefId);
+    }
+  }
+}

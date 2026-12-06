@@ -1,0 +1,86 @@
+{
+  "entities": {
+    "Playlist": {
+      "title": "Playlist",
+      "description": "User-customizable audio and video playlist synchronized across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching request.auth.uid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the playlist (1 to 60 characters)"
+        },
+        "description": {
+          "type": "string",
+          "description": "Short description of the playlist (up to 200 characters)"
+        },
+        "trackIds": {
+          "type": "array",
+          "description": "Ordered list of media track IDs in this playlist (up to 100 items)"
+        },
+        "accentHex": {
+          "type": "string",
+          "description": "Optional hex color accent for the playlist card"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "name", "description", "trackIds", "createdAt", "updatedAt"]
+    },
+    "UserSyncPreferences": {
+      "title": "UserSyncPreferences",
+      "description": "Synchronized favorites, listening history IDs, and genre preferences for smart recommendations.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching request.auth.uid"
+        },
+        "favoriteTrackIds": {
+          "type": "array",
+          "description": "Favorited track IDs synced across devices (up to 200)"
+        },
+        "preferredGenres": {
+          "type": "array",
+          "description": "Top preferred music/video genres derived from listening history (up to 20)"
+        },
+        "recentTrackIds": {
+          "type": "array",
+          "description": "Recently played track IDs ordered most-recent-first (up to 50)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "favoriteTrackIds", "preferredGenres", "recentTrackIds", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/Playlist" },
+      "description": "Per-user customizable playlists synced across all devices"
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserSyncPreferences" },
+      "description": "Per-user favorites, recent history, and music genre preferences"
+    }
+  }
+}

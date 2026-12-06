@@ -1,0 +1,448 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.QueueMusic
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.model.MediaTrack
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.signOut
+import com.example.ui.components.AddToPlaylistSheet
+import com.example.ui.components.CreatePlaylistDialog
+import com.example.ui.components.DynamicMeshBackground
+import com.example.ui.components.GenrePreferencesSheet
+import com.example.ui.components.MiniPlayerBar
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.NowPlayingScreen
+import com.example.ui.screens.PlaylistsScreen
+import com.example.ui.theme.AuraPlayTheme
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SubtleGlassBorder
+import com.example.ui.viewmodel.AuraPlayViewModel
+import com.example.ui.viewmodel.UiState
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+
+private enum class MainTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    DISCOVER("Discover", Icons.Rounded.Home, Icons.Outlined.Home),
+    LIBRARY("Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
+    PLAYLISTS("Playlists", Icons.Rounded.QueueMusic, Icons.Outlined.QueueMusic)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            AuraPlayTheme {
+                AppRoot()
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppRoot() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    } else {
+        key(user.uid) {
+            val viewModel: AuraPlayViewModel = viewModel(
+                key = user.uid,
+                factory = AuraPlayViewModel.factory(user.uid)
+            )
+            AuraPlayMainContent(viewModel = viewModel)
+        }
+    }
+}
+
+@Composable
+private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember { CredentialManager.create(context) }
+
+    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val unfilteredTracks by viewModel.allMergedTracksUnfiltered.collectAsStateWithLifecycle()
+    val recommendations by viewModel.recommendations.collectAsStateWithLifecycle()
+    val playlistsState by viewModel.playlistsState.collectAsStateWithLifecycle()
+    val syncPrefs by viewModel.syncPreferences.collectAsStateWithLifecycle()
+    val offlineMap by viewModel.offlineTracksMap.collectAsStateWithLifecycle()
+    val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    val offlineModeEnabled by viewModel.offlineModeEnabled.collectAsStateWithLifecycle()
+    val hasMediaPermissions by viewModel.hasMediaPermissions.collectAsStateWithLifecycle()
+    val palette by viewModel.paletteColors.collectAsStateWithLifecycle()
+    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val player by viewModel.playbackController.player.collectAsStateWithLifecycle()
+    val isNowPlayingExpanded by viewModel.isNowPlayingExpanded.collectAsStateWithLifecycle()
+    val isFullscreenVideo by viewModel.isFullscreenVideo.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+
+    val animatedAccent by animateColorAsState(
+        targetValue = palette.vibrant,
+        animationSpec = tween(700),
+        label = "main_accent"
+    )
+
+    var currentTab by remember { mutableStateOf(MainTab.DISCOVER) }
+    var trackForPlaylistSheet by remember { mutableStateOf<MediaTrack?>(null) }
+    var showCreatePlaylistWithTrack by remember { mutableStateOf<MediaTrack?>(null) }
+    var showGenrePrefs by remember { mutableStateOf(false) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(statusMessage) {
+        val msg = statusMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    LaunchedEffect(playerState.playbackError) {
+        val err = playerState.playbackError
+        if (err != null) {
+            snackbarHostState.showSnackbar(err)
+            viewModel.playbackController.clearError()
+        }
+    }
+
+    val favoriteIds = remember(syncPrefs.favoriteTrackIds) { syncPrefs.favoriteTrackIds.toSet() }
+    val playlistsList = (playlistsState as? UiState.Success)?.data.orEmpty()
+
+    AuraPlayTheme(
+        vibrantAccent = animatedAccent,
+        darkMutedSurface = palette.darkMuted
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            DynamicMeshBackground(
+                vibrantColor = palette.vibrant,
+                darkMutedColor = palette.darkMuted,
+                accentGlow = palette.accentGlow
+            )
+
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isWideScreen = maxWidth >= 640.dp
+
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                    bottomBar = {
+                        if (!isWideScreen && !isNowPlayingExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                            ) {
+                                MiniPlayerBar(
+                                    playerState = playerState,
+                                    palette = palette,
+                                    onOpenNowPlaying = { viewModel.openNowPlaying() },
+                                    onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+                                    onNext = { viewModel.playbackController.skipNext() }
+                                )
+                                GlassBottomNavigationBar(
+                                    currentTab = currentTab,
+                                    accentColor = animatedAccent,
+                                    onSelectTab = { currentTab = it }
+                                )
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .padding(innerPadding)
+                    ) {
+                        if (isWideScreen) {
+                            NavigationRail(
+                                containerColor = Color.Black.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxHeight()
+                            ) {
+                                MainTab.entries.forEach { tab ->
+                                    val selected = tab == currentTab
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { currentTab = tab },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label
+                                            )
+                                        },
+                                        label = { Text(tab.label) },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = animatedAccent,
+                                            selectedTextColor = PureWhite,
+                                            indicatorColor = animatedAccent.copy(alpha = 0.22f),
+                                            unselectedIconColor = PureWhite.copy(alpha = 0.6f),
+                                            unselectedTextColor = PureWhite.copy(alpha = 0.6f)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(modifier = Modifier.weight(1f)) {
+                            when (currentTab) {
+                                MainTab.DISCOVER -> HomeScreen(
+                                    tracks = allTracks,
+                                    recommendations = recommendations,
+                                    currentTrackId = playerState.currentTrack?.id,
+                                    favoriteIds = favoriteIds,
+                                    offlineMap = offlineMap,
+                                    downloadProgress = downloadProgress,
+                                    offlineModeEnabled = offlineModeEnabled,
+                                    accentColor = animatedAccent,
+                                    onPlayTrack = { track, startInVideo ->
+                                        viewModel.playTrack(track, allTracks, startInVideo)
+                                        if (startInVideo) viewModel.openNowPlaying()
+                                    },
+                                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                    onToggleDownload = { viewModel.toggleDownloadTrack(it) },
+                                    onAddToPlaylist = { trackForPlaylistSheet = it },
+                                    onOpenGenrePreferences = { showGenrePrefs = true },
+                                    onToggleOfflineMode = { viewModel.toggleOfflineMode(it) },
+                                    onSignOut = { signOut(credentialManager, scope) }
+                                )
+
+                                MainTab.LIBRARY -> LibraryScreen(
+                                    allTracks = unfilteredTracks,
+                                    offlineTracksMap = offlineMap,
+                                    downloadProgress = downloadProgress,
+                                    favoriteIds = favoriteIds,
+                                    currentTrackId = playerState.currentTrack?.id,
+                                    offlineModeEnabled = offlineModeEnabled,
+                                    hasMediaPermissions = hasMediaPermissions,
+                                    accentColor = animatedAccent,
+                                    onToggleOfflineMode = { viewModel.toggleOfflineMode(it) },
+                                    onRefreshDeviceMedia = { viewModel.refreshLocalMedia() },
+                                    onPlayTrack = { track -> viewModel.playTrack(track, unfilteredTracks) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                    onToggleDownload = { viewModel.toggleDownloadTrack(it) },
+                                    onAddToPlaylist = { trackForPlaylistSheet = it }
+                                )
+
+                                MainTab.PLAYLISTS -> PlaylistsScreen(
+                                    playlistsState = playlistsState,
+                                    allTracks = unfilteredTracks,
+                                    accentColor = animatedAccent,
+                                    onCreatePlaylist = { name, desc -> viewModel.createPlaylist(name, desc) },
+                                    onRenamePlaylist = { pl, name, desc -> viewModel.renamePlaylist(pl, name, desc) },
+                                    onDeletePlaylist = { viewModel.deletePlaylist(it) },
+                                    onRemoveTrackFromPlaylist = { pl, track -> viewModel.toggleTrackInPlaylist(pl, track) },
+                                    onPlayPlaylist = { queue, startTrack -> viewModel.playTrack(startTrack, queue) }
+                                )
+                            }
+
+                            if (isWideScreen && !isNowPlayingExpanded && playerState.currentTrack != null) {
+                                MiniPlayerBar(
+                                    playerState = playerState,
+                                    palette = palette,
+                                    onOpenNowPlaying = { viewModel.openNowPlaying() },
+                                    onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+                                    onNext = { viewModel.playbackController.skipNext() },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = 24.dp, vertical = 12.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Expandable Full Now Playing Screen (Audio + Video Mode + Gestures + Fullscreen)
+            AnimatedVisibility(
+                visible = isNowPlayingExpanded && playerState.currentTrack != null,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(tween(240)),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(tween(240))
+            ) {
+                val activeTrack = playerState.currentTrack
+                if (activeTrack != null) {
+                    NowPlayingScreen(
+                        playerState = playerState,
+                        player = player,
+                        palette = palette,
+                        isFavorite = activeTrack.id in favoriteIds,
+                        isOfflineReady = activeTrack.isBundledOffline || activeTrack.isLocalDeviceFile || activeTrack.id in offlineMap,
+                        downloadFraction = downloadProgress[activeTrack.id],
+                        isFullscreenVideo = isFullscreenVideo,
+                        onSetFullscreenVideo = { viewModel.setFullscreenVideo(it) },
+                        onCollapse = { viewModel.closeNowPlaying() },
+                        onSelectMode = { viewModel.setPlaybackMode(it) },
+                        onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+                        onSeekTo = { viewModel.playbackController.seekTo(it) },
+                        onSeekBy = { viewModel.playbackController.seekBy(it) },
+                        onNext = { viewModel.playbackController.skipNext() },
+                        onPrevious = { viewModel.playbackController.skipPrevious() },
+                        onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
+                        onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
+                        onToggleFavorite = { viewModel.toggleFavorite(activeTrack) },
+                        onToggleDownload = { viewModel.toggleDownloadTrack(activeTrack) },
+                        onAddToPlaylist = { trackForPlaylistSheet = activeTrack }
+                    )
+                }
+            }
+
+            trackForPlaylistSheet?.let { track ->
+                AddToPlaylistSheet(
+                    track = track,
+                    playlists = playlistsList,
+                    onDismiss = { trackForPlaylistSheet = null },
+                    onToggleTrackInPlaylist = { pl, targetTrack ->
+                        viewModel.toggleTrackInPlaylist(pl, targetTrack)
+                    },
+                    onCreateNewPlaylist = {
+                        showCreatePlaylistWithTrack = track
+                        trackForPlaylistSheet = null
+                    }
+                )
+            }
+
+            showCreatePlaylistWithTrack?.let { pendingTrack ->
+                CreatePlaylistDialog(
+                    onDismiss = { showCreatePlaylistWithTrack = null },
+                    onConfirm = { name, desc ->
+                        viewModel.createPlaylist(name, desc, listOf(pendingTrack.id))
+                        showCreatePlaylistWithTrack = null
+                    }
+                )
+            }
+
+            if (showGenrePrefs) {
+                GenrePreferencesSheet(
+                    selectedGenres = syncPrefs.preferredGenres,
+                    onDismiss = { showGenrePrefs = false },
+                    onSaveGenres = { viewModel.updatePreferredGenres(it) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassBottomNavigationBar(
+    currentTab: MainTab,
+    accentColor: Color,
+    onSelectTab: (MainTab) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xD90E1422))
+            .border(1.dp, SubtleGlassBorder, RoundedCornerShape(24.dp))
+    ) {
+        NavigationBar(
+            containerColor = Color.Transparent,
+            windowInsets = WindowInsets(0, 0, 0, 0)
+        ) {
+            MainTab.entries.forEach { tab ->
+                val selected = tab == currentTab
+                NavigationBarItem(
+                    selected = selected,
+                    onClick = { onSelectTab(tab) },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = tab.label
+                        )
+                    },
+                    label = { Text(tab.label) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = accentColor,
+                        selectedTextColor = PureWhite,
+                        indicatorColor = accentColor.copy(alpha = 0.2f),
+                        unselectedIconColor = PureWhite.copy(alpha = 0.62f),
+                        unselectedTextColor = PureWhite.copy(alpha = 0.62f)
+                    ),
+                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                )
+            }
+        }
+    }
+}
