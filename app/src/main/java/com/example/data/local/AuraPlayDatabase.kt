@@ -17,7 +17,13 @@ data class OfflineTrackEntity(
     @PrimaryKey val trackId: String,
     val localFilePath: String,
     val fileSizeBytes: Long,
-    val downloadedAtMs: Long
+    val downloadedAtMs: Long,
+    val title: String = "",
+    val artist: String = "",
+    val artworkUri: String? = null,
+    val formatLabel: String = "M4A",
+    val status: String = "COMPLETED",
+    val systemDownloadId: Long = -1L
 )
 
 @Entity(tableName = "listening_history")
@@ -84,7 +90,7 @@ interface PlaylistDao {
 
 @Database(
     entities = [OfflineTrackEntity::class, ListeningHistoryEntity::class, PlaylistEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AuraPlayDatabase : RoomDatabase() {

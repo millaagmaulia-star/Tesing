@@ -36,6 +36,7 @@ class PreferencesDataStore(context: Context) {
         val SEARCH_HISTORY_JSON = stringPreferencesKey("search_history_json")
         val EQ_STATE_JSON = stringPreferencesKey("equalizer_state_json")
         val EQ_CUSTOM_PRESETS_JSON = stringPreferencesKey("equalizer_custom_presets_json")
+        val AUTO_PLAY_RADIO = booleanPreferencesKey("auto_play_radio_enabled")
     }
 
     val offlineModeEnabled: Flow<Boolean> = dataStore.data.map { it[Keys.OFFLINE_MODE] ?: false }
@@ -43,6 +44,7 @@ class PreferencesDataStore(context: Context) {
     val repeatMode: Flow<Int> = dataStore.data.map { it[Keys.REPEAT_MODE] ?: 0 }
     val lastTrackId: Flow<String?> = dataStore.data.map { it[Keys.LAST_TRACK_ID] }
     val hasPromptedPermissions: Flow<Boolean> = dataStore.data.map { it[Keys.PERMISSION_PROMPTED] ?: false }
+    val autoPlayRadioEnabled: Flow<Boolean> = dataStore.data.map { it[Keys.AUTO_PLAY_RADIO] ?: true }
 
     val userPreferences: Flow<UserSyncPreferences> = dataStore.data.map { prefs ->
         val favs = prefs[Keys.FAVORITE_IDS]
@@ -80,6 +82,10 @@ class PreferencesDataStore(context: Context) {
 
     suspend fun setOfflineMode(enabled: Boolean) {
         dataStore.edit { it[Keys.OFFLINE_MODE] = enabled }
+    }
+
+    suspend fun setAutoPlayRadio(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_PLAY_RADIO] = enabled }
     }
 
     suspend fun setShuffle(enabled: Boolean) {

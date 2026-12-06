@@ -23,6 +23,7 @@ import com.example.data.remote.StreamExtractorRepository
 import com.example.media.AuraPlayMediaService
 import com.example.media.PlaybackController
 import com.example.media.PlayerUiState
+import com.example.model.DownloadFormat
 import com.example.model.EqPreset
 import com.example.model.EqualizerState
 import com.example.model.MediaTrack
@@ -123,6 +124,9 @@ class AuraPlayViewModel(
     val offlineModeEnabled: StateFlow<Boolean> = prefsStore.offlineModeEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
+    val autoPlayRadioEnabled: StateFlow<Boolean> = prefsStore.autoPlayRadioEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
     val offlineTracksMap: StateFlow<Map<String, OfflineTrackEntity>> =
         database.offlineTrackDao().observeAll()
             .map { list -> list.associateBy { it.trackId } }
@@ -192,9 +196,33 @@ class AuraPlayViewModel(
         playbackController.setTrackResolver { track ->
             resolveYouTubeTrackIfNeeded(track)
         }
+        playbackController.setRelatedTrackProvider(
+            provider = { current ->
+                if (current.isYouTube && !(current.sourceUrl ?: current.shareUrl).isBlank()) {
+                    streamExtractorRepository.getRelatedTracks(current.sourceUrl ?: current.shareUrl)
+                        .getOrDefault(emptyList())
+                        .ifEmpty { _youtubeTrendingTracks.value }
+                } else {
+                    recommendations.value.map { it.track }.ifEmpty { catalogTracks }
+                }
+            },
+            onTrackStarted = { nextTrack ->
+                recordTrackPlay(nextTrack)
+                _statusMessage.value = "Auto-Play: ${nextTrack.title}"
+            }
+        )
         refreshLocalMedia()
         observeActiveArtworkForPalette()
         observeEqualizerStateSync()
+        observeAutoPlayRadioSync()
+    }
+
+    private fun observeAutoPlayRadioSync() {
+        viewModelScope.launch {
+            prefsStore.autoPlayRadioEnabled.collect { enabled ->
+                playbackController.setAutoPlayRadioEnabled(enabled)
+            }
+        }
     }
 
     private fun observeEqualizerStateSync() {
@@ -459,25 +487,66 @@ class AuraPlayViewModel(
         }
     }
 
-    fun toggleDownloadTrack(track: MediaTrack) {
+    fun toggleAutoPlayRadio(enabled: Boolean) {
         viewModelScope.launch {
-            val isDownloaded = track.id in offlineTracksMap.value
-            if (isDownloaded) {
-                downloadManager.removeOfflineTrack(track.id)
-                _statusMessage.value = "\"${track.title}\" dihapus dari penyimpanan offline"
-            } else {
-                _statusMessage.value = "Menyiapkan unduhan \"${track.title}\"..."
-                val downloadable = resolveYouTubeTrackIfNeeded(track) ?: track
-                if (downloadable.audioStreamUrl.isBlank()) {
-                    _statusMessage.value = "URL stream tidak tersedia untuk diunduh"
-                    return@launch
-                }
-                val result = downloadManager.downloadTrack(downloadable)
-                _statusMessage.value = result.fold(
-                    onSuccess = { "\"${downloadable.title}\" tersimpan untuk diputar offline" },
-                    onFailure = { it.localizedMessage ?: "Unduhan gagal" }
-                )
+            prefsStore.setAutoPlayRadio(enabled)
+            playbackController.setAutoPlayRadioEnabled(enabled)
+            _statusMessage.value = if (enabled) "Auto-Play Rekomendasi aktif" else "Auto-Play Rekomendasi dimatikan"
+        }
+    }
+
+    fun enqueueTrackNext(track: MediaTrack) {
+        playbackController.enqueueNext(track)
+        _statusMessage.value = "\"${track.title}\" akan diputar berikutnya"
+    }
+
+    fun setPitchAndSpeed(semitones: Float, speed: Float) {
+        playbackController.setPitchAndSpeed(semitones, speed)
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        playbackController.setSleepTimerMinutes(minutes)
+        _statusMessage.value = "Sleep Timer diatur: $minutes menit"
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        playbackController.setSleepTimerEndOfTrack()
+        _statusMessage.value = "Pemutaran berhenti di akhir lagu ini"
+    }
+
+    fun cancelSleepTimer() {
+        playbackController.cancelSleepTimer()
+        _statusMessage.value = "Sleep Timer dimatikan"
+    }
+
+    fun downloadTrackWithFormat(track: MediaTrack, format: DownloadFormat) {
+        viewModelScope.launch {
+            _statusMessage.value = "Mengunduh \"${track.title}\" (${format.label})..."
+            val downloadable = resolveYouTubeTrackIfNeeded(track) ?: track
+            if (downloadable.audioStreamUrl.isBlank() && downloadable.videoStreamUrl.isNullOrBlank()) {
+                _statusMessage.value = "URL stream tidak tersedia untuk diunduh"
+                return@launch
             }
+            val result = downloadManager.downloadTrack(downloadable, format)
+            _statusMessage.value = result.fold(
+                onSuccess = { "\"${downloadable.title}\" (${format.label}) tersimpan" },
+                onFailure = { it.localizedMessage ?: "Unduhan gagal" }
+            )
+        }
+    }
+
+    fun removeOfflineTrack(track: MediaTrack) {
+        viewModelScope.launch {
+            downloadManager.removeOfflineTrack(track.id)
+            _statusMessage.value = "\"${track.title}\" dihapus dari penyimpanan offline"
+        }
+    }
+
+    fun toggleDownloadTrack(track: MediaTrack) {
+        if (track.id in offlineTracksMap.value) {
+            removeOfflineTrack(track)
+        } else {
+            downloadTrackWithFormat(track, DownloadFormat.AUDIO_M4A)
         }
     }
 

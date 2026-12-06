@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -112,8 +113,26 @@ fun LibraryScreen(
         onRefreshDeviceMedia()
     }
 
-    val offlineList = allTracks.filter {
+    val downloadedTracksFromDb = offlineTracksMap.values.map { entity ->
+        val existing = allTracks.firstOrNull { it.id == entity.trackId }
+        existing ?: MediaTrack(
+            id = entity.trackId,
+            title = entity.title.ifBlank { "Offline Media" },
+            artist = entity.artist.ifBlank { "RASmusic Download" },
+            album = "Unduhan (${entity.formatLabel})",
+            genre = entity.formatLabel,
+            durationMs = 0L,
+            artworkUri = entity.artworkUri,
+            audioStreamUrl = entity.localFilePath,
+            videoStreamUrl = if (entity.formatLabel == "MP4") entity.localFilePath else null,
+            hasVideo = entity.formatLabel == "MP4"
+        )
+    }
+    val offlineList = (allTracks.filter {
         it.isBundledOffline || it.isLocalDeviceFile || it.id in offlineTracksMap
+    } + downloadedTracksFromDb).distinctBy { it.id }
+    val activeDownloadItems = offlineTracksMap.values.filter {
+        it.status == "DOWNLOADING" || it.trackId in downloadProgress
     }
     val favoriteList = allTracks.filter { it.id in favoriteIds }
 
@@ -352,20 +371,77 @@ fun LibraryScreen(
                         }
                     }
 
+                    if (activeDownloadItems.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Status Unduhan Aktif (${activeDownloadItems.size})",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = PureWhite
+                            )
+                        }
+                        items(activeDownloadItems, key = { "dl_status_${it.trackId}" }) { item ->
+                            val progress = downloadProgress[item.trackId] ?: 0.08f
+                            GlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 18.dp,
+                                tintColor = accentColor.copy(alpha = 0.14f)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = item.title.ifBlank { "Mengunduh media..." },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = PureWhite,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "${item.formatLabel} • ${(progress * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = accentColor
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        color = accentColor,
+                                        trackColor = Color.White.copy(alpha = 0.16f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         Text(
-                            text = "Tersedia Offline (${offlineList.size})",
+                            text = "Tersedia Offline & Unduhan (${offlineList.size})",
                             style = MaterialTheme.typography.titleLarge,
                             color = PureWhite
                         )
                     }
 
                     items(offlineList, key = { "offline_${it.id}" }) { track ->
+                        val offlineMeta = offlineTracksMap[track.id]
+                        val displayTrack = if (offlineMeta != null && offlineMeta.status == "COMPLETED") {
+                            val sizeMb = offlineMeta.fileSizeBytes / (1024.0 * 1024.0)
+                            val sizeText = if (sizeMb >= 0.1) String.format("%.1f MB", sizeMb) else "Tersimpan"
+                            track.copy(album = "${offlineMeta.formatLabel} • $sizeText")
+                        } else {
+                            track
+                        }
                         TrackRowCard(
-                            track = track,
+                            track = displayTrack,
                             isActive = track.id == currentTrackId,
                             isFavorite = track.id in favoriteIds,
-                            isOfflineReady = true,
+                            isOfflineReady = offlineMeta?.status != "FAILED",
                             downloadFraction = downloadProgress[track.id],
                             accentColor = accentColor,
                             onPlay = { onPlayTrack(track, offlineList) },

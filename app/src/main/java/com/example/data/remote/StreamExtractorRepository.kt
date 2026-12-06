@@ -27,7 +27,8 @@ data class ResolvedYouTubeStream(
     val audioStreamUrl: String,
     val videoStreamUrl: String?,
     val isVideoOnlyMerged: Boolean,
-    val sourceUrl: String
+    val sourceUrl: String,
+    val relatedTracks: List<MediaTrack> = emptyList()
 )
 
 data class YouTubeSearchPage(
@@ -176,6 +177,14 @@ class StreamExtractorRepository {
                 val artwork = pickBestThumbnailUrl(runCatching { extractor.thumbnails }.getOrDefault(emptyList()))
                 val title = runCatching { extractor.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "YouTube Stream"
                 val artist = runCatching { extractor.uploaderName }.getOrNull()?.takeIf { it.isNotBlank() } ?: "YouTube"
+                val relatedItems = runCatching {
+                    extractor.relatedItems?.items
+                        ?.filterIsInstance<StreamInfoItem>()
+                        ?.filter { !it.url.isNullOrBlank() && !it.name.isNullOrBlank() && it.url != youtubeUrl }
+                        ?.take(15)
+                        ?.map { it.toMediaTrack(genreLabel = "Up Next", category = "video") }
+                        .orEmpty()
+                }.getOrDefault(emptyList())
 
                 val resolved = ResolvedYouTubeStream(
                     title = title,
@@ -185,7 +194,8 @@ class StreamExtractorRepository {
                     audioStreamUrl = resolvedAudio,
                     videoStreamUrl = finalVideoUrl,
                     isVideoOnlyMerged = isMergedVideoOnly,
-                    sourceUrl = youtubeUrl
+                    sourceUrl = youtubeUrl,
+                    relatedTracks = relatedItems
                 )
                 resolvedCache[youtubeUrl] = resolved
                 resolved
@@ -193,6 +203,16 @@ class StreamExtractorRepository {
                 Log.e(TAG, "Stream resolution failed for $youtubeUrl", err)
             }
         }
+
+    suspend fun getRelatedTracks(youtubeUrl: String): Result<List<MediaTrack>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cached = resolvedCache[youtubeUrl]
+            if (cached != null && cached.relatedTracks.isNotEmpty()) {
+                return@runCatching cached.relatedTracks
+            }
+            resolveYouTubeStream(youtubeUrl).getOrThrow().relatedTracks
+        }
+    }
 
     private fun pickBestAudioUrl(streams: List<AudioStream>): String? {
         val progressive = streams.filter {

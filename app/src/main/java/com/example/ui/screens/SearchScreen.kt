@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadForOffline
@@ -121,6 +122,7 @@ fun SearchScreen(
     onRemoveHistoryItem: (String) -> Unit,
     onClearHistory: () -> Unit,
     onPlayTrack: (MediaTrack, List<MediaTrack>, Boolean) -> Unit,
+    onPlayNext: (MediaTrack) -> Unit,
     onToggleFavorite: (MediaTrack) -> Unit,
     onToggleDownload: (MediaTrack) -> Unit,
     onAddToPlaylist: (MediaTrack) -> Unit,
@@ -198,6 +200,15 @@ fun SearchScreen(
                     onClick = {
                         actionSheetTrack = null
                         onPlayTrack(target, searchResults, false)
+                    }
+                )
+                SearchActionSheetItem(
+                    icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                    label = "Putar Berikutnya",
+                    tint = accentColor,
+                    onClick = {
+                        actionSheetTrack = null
+                        onPlayNext(target)
                     }
                 )
                 SearchActionSheetItem(

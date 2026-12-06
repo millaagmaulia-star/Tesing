@@ -7,6 +7,11 @@ enum class PlaybackMode {
     VIDEO
 }
 
+enum class DownloadFormat(val label: String, val extension: String) {
+    AUDIO_M4A("Audio (M4A)", "m4a"),
+    VIDEO_MP4("Video (MP4)", "mp4")
+}
+
 enum class SearchFilterType(val label: String, val ytFilter: String?) {
     ALL("Semua", null),
     SONGS("Lagu", "music_songs"),

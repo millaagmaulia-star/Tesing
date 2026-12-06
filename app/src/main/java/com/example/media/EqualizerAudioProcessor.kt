@@ -59,8 +59,7 @@ class EqualizerAudioProcessor : BaseAudioProcessor() {
     @Volatile
     private var currentPreAmpDb: Float = 0f
 
-    @Volatile
-    private var activeCoeffs: Array<BiquadCoeffs> = emptyArray()
+    private val activeCoeffsRef = java.util.concurrent.atomic.AtomicReference<Array<BiquadCoeffs>>(emptyArray())
 
     @Volatile
     private var preAmpLinear: Double = 1.0
@@ -88,12 +87,51 @@ class EqualizerAudioProcessor : BaseAudioProcessor() {
         recomputeCoefficients()
     }
 
-    @Synchronized
+    fun setBandGainRealtime(bandIndex: Int, gainDb: Float) {
+        if (bandIndex !in 0 until bandCount) return
+        val clamped = gainDb.coerceIn(-12f, 12f)
+        currentBandsDb[bandIndex] = clamped
+        val sr = sampleRate.coerceAtLeast(8000).toDouble()
+        val existing = activeCoeffsRef.get()
+        if (existing.size == totalFilters) {
+            val updated = existing.copyOf()
+            updated[bandIndex + 1] = computePeakingEq(
+                freqHz = EqualizerDefaults.BAND_FREQUENCIES_HZ[bandIndex].toDouble(),
+                sampleRate = sr,
+                gainDb = clamped.toDouble(),
+                q = 1.41
+            )
+            activeCoeffsRef.set(updated)
+        } else {
+            recomputeCoefficients()
+        }
+    }
+
+    fun setSubwooferRealtime(percent: Float) {
+        val clamped = percent.coerceIn(0f, 100f)
+        currentSubwooferPercent = clamped
+        val sr = sampleRate.coerceAtLeast(8000).toDouble()
+        val existing = activeCoeffsRef.get()
+        if (existing.size == totalFilters) {
+            val updated = existing.copyOf()
+            val subGainDb = (clamped / 100.0) * 10.5
+            updated[0] = computeLowShelf(freqHz = 82.0, sampleRate = sr, gainDb = subGainDb, slope = 0.75)
+            activeCoeffsRef.set(updated)
+        } else {
+            recomputeCoefficients()
+        }
+    }
+
+    fun setPreAmpRealtime(preAmpDb: Float) {
+        val clamped = preAmpDb.coerceIn(-12f, 12f)
+        currentPreAmpDb = clamped
+        preAmpLinear = 10.0.pow(clamped.toDouble() / 20.0)
+    }
+
     private fun recomputeCoefficients() {
         val sr = sampleRate.coerceAtLeast(8000).toDouble()
         val list = Array(totalFilters) { idx ->
             if (idx == 0) {
-                // Subwoofer Low-Shelf at 82 Hz (0%..100% -> 0..+10.5 dB)
                 val subGainDb = (currentSubwooferPercent / 100.0) * 10.5
                 computeLowShelf(freqHz = 82.0, sampleRate = sr, gainDb = subGainDb, slope = 0.75)
             } else {
@@ -103,7 +141,7 @@ class EqualizerAudioProcessor : BaseAudioProcessor() {
                 computePeakingEq(freqHz = centerFreq, sampleRate = sr, gainDb = gainDb, q = 1.41)
             }
         }
-        activeCoeffs = list
+        activeCoeffsRef.set(list)
         preAmpLinear = 10.0.pow(currentPreAmpDb.toDouble() / 20.0)
     }
 
@@ -131,13 +169,13 @@ class EqualizerAudioProcessor : BaseAudioProcessor() {
 
         val outputBuffer = replaceOutputBuffer(remaining)
 
-        if (!dspEnabled || channelBanks.size != channelCount || activeCoeffs.size != totalFilters) {
+        val coeffs = activeCoeffsRef.get()
+        if (!dspEnabled || channelBanks.size != channelCount || coeffs.size != totalFilters) {
             outputBuffer.put(inputBuffer)
             outputBuffer.flip()
             return
         }
 
-        val coeffs = activeCoeffs
         val banks = channelBanks
         val channels = channelCount
         val gain = preAmpLinear

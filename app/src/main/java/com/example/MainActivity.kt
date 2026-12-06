@@ -70,6 +70,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.MediaTrack
 import com.example.ui.components.AddToPlaylistSheet
 import com.example.ui.components.CreatePlaylistDialog
+import com.example.ui.components.DownloadFormatSheet
 import com.example.ui.components.DynamicMeshBackground
 import com.example.ui.components.GenrePreferencesSheet
 import com.example.ui.components.MiniPlayerBar
@@ -192,9 +193,18 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
 
     var currentTab by remember { mutableStateOf(MainTab.BERANDA) }
     var trackForPlaylistSheet by remember { mutableStateOf<MediaTrack?>(null) }
+    var trackForDownloadFormatSheet by remember { mutableStateOf<MediaTrack?>(null) }
     var showCreatePlaylistWithTrack by remember { mutableStateOf<MediaTrack?>(null) }
     var showGenrePrefs by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
+
+    val handleDownloadAction: (MediaTrack) -> Unit = { target ->
+        if (offlineMap[target.id]?.status == "COMPLETED") {
+            viewModel.removeOfflineTrack(target)
+        } else {
+            trackForDownloadFormatSheet = target
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -321,7 +331,7 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                                         }
                                     },
                                     onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                    onToggleDownload = { viewModel.toggleDownloadTrack(it) },
+                                    onToggleDownload = handleDownloadAction,
                                     onAddToPlaylist = { trackForPlaylistSheet = it },
                                     onOpenGenrePreferences = { showGenrePrefs = true },
                                     onOpenAudioEffects = { showEqualizerSheet = true },
@@ -357,8 +367,9 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                                             viewModel.openNowPlaying()
                                         }
                                     },
+                                    onPlayNext = { viewModel.enqueueTrackNext(it) },
                                     onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                    onToggleDownload = { viewModel.toggleDownloadTrack(it) },
+                                    onToggleDownload = handleDownloadAction,
                                     onAddToPlaylist = { trackForPlaylistSheet = it }
                                 )
 
@@ -377,7 +388,7 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                                     onRefreshDeviceMedia = { viewModel.refreshLocalMedia() },
                                     onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
                                     onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                    onToggleDownload = { viewModel.toggleDownloadTrack(it) },
+                                    onToggleDownload = handleDownloadAction,
                                     onAddToPlaylist = { trackForPlaylistSheet = it },
                                     onCreatePlaylist = { name, desc -> viewModel.createPlaylist(name, desc) },
                                     onRenamePlaylist = { pl, name, desc -> viewModel.renamePlaylist(pl, name, desc) },
@@ -432,7 +443,8 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                         player = player,
                         palette = palette,
                         isFavorite = activeTrack.id in favoriteIds,
-                        isOfflineReady = activeTrack.isBundledOffline || activeTrack.isLocalDeviceFile || activeTrack.id in offlineMap,
+                        isOfflineReady = activeTrack.isBundledOffline || activeTrack.isLocalDeviceFile ||
+                            offlineMap[activeTrack.id]?.status == "COMPLETED",
                         downloadFraction = downloadProgress[activeTrack.id],
                         isFullscreenVideo = isFullscreenVideo,
                         onSetFullscreenVideo = { viewModel.setFullscreenVideo(it) },
@@ -445,12 +457,29 @@ private fun AuraPlayMainContent(viewModel: AuraPlayViewModel) {
                         onPrevious = { viewModel.playbackController.skipPrevious() },
                         onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
                         onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
+                        onToggleAutoPlayRadio = { viewModel.toggleAutoPlayRadio(it) },
+                        onSetPitchAndSpeed = { semi, spd -> viewModel.setPitchAndSpeed(semi, spd) },
+                        onSetSleepTimerMinutes = { viewModel.setSleepTimerMinutes(it) },
+                        onSetSleepTimerEndOfTrack = { viewModel.setSleepTimerEndOfTrack() },
+                        onCancelSleepTimer = { viewModel.cancelSleepTimer() },
                         onToggleFavorite = { viewModel.toggleFavorite(activeTrack) },
-                        onToggleDownload = { viewModel.toggleDownloadTrack(activeTrack) },
+                        onToggleDownload = { handleDownloadAction(activeTrack) },
                         onAddToPlaylist = { trackForPlaylistSheet = activeTrack },
                         onOpenEqualizer = { showEqualizerSheet = true }
                     )
                 }
+            }
+
+            trackForDownloadFormatSheet?.let { dlTrack ->
+                DownloadFormatSheet(
+                    track = dlTrack,
+                    accentColor = animatedAccent,
+                    onDismiss = { trackForDownloadFormatSheet = null },
+                    onSelectFormat = { format ->
+                        viewModel.downloadTrackWithFormat(dlTrack, format)
+                        trackForDownloadFormatSheet = null
+                    }
+                )
             }
 
             trackForPlaylistSheet?.let { track ->
