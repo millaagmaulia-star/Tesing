@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">Music Player</string>
     <string name="default_web_client_id">dummy_client_id</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_in">Sign in</string>
+    <string name="sign_out">Sign out</string>
+    <string name="continue_as_guest">Continue as Guest</string>
 </resources>
