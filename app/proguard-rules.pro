@@ -1,21 +1,31 @@
 # Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Optimized for publication, releasing, and reducing APK size with NewPipeExtractor & Media3.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# NewPipeExtractor & Jsoup
+-keep class org.schabi.newpipe.extractor.** { *; }
+-dontwarn org.schabi.newpipe.extractor.**
+-keep class org.jsoup.** { *; }
+-dontwarn org.jsoup.**
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# OkHttp & Okio
+-keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Media3 Exoplayer & Session
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
+
+# Room Database
+-keep class androidx.room.** { *; }
+-keep class * extends androidx.room.RoomDatabase
+
+# JSON / DataStore
+-keepattributes *Annotation*, Signature
+-keep class com.example.model.** { *; }
+-keep class com.example.data.local.** { *; }
+
+# Retain line numbers for crash reporting if needed, or remove for max size reduction
+-keepattributes SourceFile,LineNumberTable
